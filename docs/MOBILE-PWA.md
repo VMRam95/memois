@@ -88,7 +88,9 @@ network), `NOTES_MODEL`/`NOTES_EFFORT`, `LIVE_NOTES_MODEL`/`LIVE_NOTES_EFFORT`, 
 | Caddy | `/etc/caddy/sites/memois-internal.caddy`, one block for `notes.internal` and `memois.internal`: `api/*` → 3019, public `sw.js`/manifest/icons, rest behind login (redirect back to `{host}`) |
 
 Before restarting the API, warn the team: a live recording keeps its local copy and uploads after the
-restart, but the live view drops for a moment. Releasing a web change: bump `VERSION` in `sw.js` and
+restart, but the live view drops for a moment. On start the API resumes every transcription in `processing`
+and transcribes any recording left in `uploaded` with audio (Notes 1.x kept uploads there until someone pressed
+Transcribe; 2.0 inherited six of them on 04/12/2026). Releasing a web change: bump `VERSION` in `sw.js` and
 `app.js`, add an entry to `changelog.json`, list any new file in `SHELL` in `sw.js`.
 
 ## Backup and cleanup
