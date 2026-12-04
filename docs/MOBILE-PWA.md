@@ -1,10 +1,13 @@
 # Notes (Memois team PWA)
 
-Status (2026-12-04): version 2.0.0 on branch `feat/pwa-team-sync` (PR #1). Version 1.2.0 is deployed at
-https://memois.internal.themindfactory.es; 2.0.0 moves to https://notes.internal.themindfactory.es (the old host
-keeps working). Tested end to end in headless Chromium (phone 390×844, desktop 1440×900) with stubbed TMF
-login, ElevenLabs and Cortex: `node tests/pwa-e2e.mjs` (needs `npm i --no-save playwright`) and
-`node --test server/server.test.mjs`. Not yet tested on a physical iPhone or Android device.
+Status (2026-12-04): version 2.0.0 (branch `feat/pwa-team-sync`, PR #1) deployed at
+https://notes.internal.themindfactory.es; https://memois.internal.themindfactory.es serves the same app and moves
+devices to the new host once their recordings upload. Backup of 1.2.0: `~/backups/memois-pre-2.0-20261204-2208` on
+`tmf-internal`. Tested end to end in headless Chromium (phone 390×844, desktop 1440×900) with stubbed TMF login,
+ElevenLabs and Cortex: `node tests/pwa-e2e.mjs` (needs `npm i --no-save playwright`) and
+`node --test server/server.test.mjs`. On the box, checked for real: ElevenLabs realtime session with a single-use
+token, Cortex turns with both note models, SSE through Caddy, read-only agent tokens, login and logout. Not yet tested
+on a physical iPhone or Android device.
 
 ## What it is
 
@@ -71,7 +74,7 @@ network), `NOTES_MODEL`/`NOTES_EFFORT`, `LIVE_NOTES_MODEL`/`LIVE_NOTES_EFFORT`, 
 | API container | `~/apps/memois-deploy/docker-compose.yml` (`node:24-alpine`, no build, `127.0.0.1:3019`) |
 | Secrets | `~/apps/memois-deploy/.env` (600); recreate the container after editing it |
 | Data | `~/apps/memois-deploy/data` (owner 1000, 700). Back it up before deleting anything |
-| Caddy | `/etc/caddy/sites/memois-internal.caddy`: `api/*` → 3019 (SSE needs no buffering), public `sw.js`/manifest/icons, rest behind login |
+| Caddy | `/etc/caddy/sites/memois-internal.caddy`, one block for `notes.internal` and `memois.internal`: `api/*` → 3019, public `sw.js`/manifest/icons, rest behind login (redirect back to `{host}`) |
 
 Before restarting the API, warn the team: a live recording keeps its local copy and uploads after the
 restart, but the live view drops for a moment. Releasing a web change: bump `VERSION` in `sw.js` and
