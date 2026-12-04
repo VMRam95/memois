@@ -1,27 +1,21 @@
-// Memois team server (server/server.mjs). It holds the shared AssemblyAI and ElevenLabs keys
-// and everyone's recordings, behind the TMF login. GET api/me says which models are set up.
-export const MODELS = {
-  'universal-3-5-pro': { provider: 'AssemblyAI', label: 'Universal-3.5 Pro (Best)' },
-  'universal-2': { provider: 'AssemblyAI', label: 'Universal-2 (Cheaper, 99 languages)' },
-  'scribe_v3': { provider: 'ElevenLabs', label: 'Scribe v3' },
-};
-export const DEFAULT_MODEL = 'universal-3-5-pro';
-
+// Client for the Notes team server (server/server.mjs), behind the TMF login. The server holds the
+// ElevenLabs team key and talks to Cortex; the browser only ever sees single-use live tokens.
 async function call(path, init = {}) {
   const res = await fetch('api/' + path, { credentials: 'same-origin', ...init });
   if (res.status === 401) {
     const b = await res.json().catch(() => ({}));
-    location.href = `${b.loginUrl || 'https://auth-internal.internal.themindfactory.es/login'}?redirect=${encodeURIComponent(location.href)}`;
+    location.href = b.loginUrl || `https://auth-internal.internal.themindfactory.es/login?redirect=${encodeURIComponent(location.href)}`;
     throw Object.assign(new Error('Your TMF session expired. Sign in again.'), { api: true });
   }
   if (!res.ok) {
     const b = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(b.error || `Server error ${res.status}`), { api: true });
+    throw Object.assign(new Error(b.error || `Server error ${res.status}`), { api: true, status: res.status });
   }
   return res;
 }
 const j = (path, init) => call(path, init).then((r) => r.json());
 const body = (method, data) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+const meta = (r) => ({ name: r.name, autoName: !!r.autoName, createdAt: r.createdAt, durationMs: r.durationMs, mimeType: r.mimeType, source: r.source });
 
 export const api = {
   me: () => j('me'),
@@ -30,10 +24,18 @@ export const api = {
   audio: (id) => call(`recordings/${id}/audio`).then((r) => r.blob()),
   upload: (r, blob) => j(`recordings/${r.id}/audio`, {
     method: 'PUT',
-    headers: { 'content-type': 'application/octet-stream', 'x-memois-meta': encodeURIComponent(JSON.stringify({ name: r.name, createdAt: r.createdAt, durationMs: r.durationMs, mimeType: r.mimeType, source: r.source })) },
+    headers: { 'content-type': 'application/octet-stream', 'x-memois-meta': encodeURIComponent(JSON.stringify(meta(r))) },
     body: blob,
   }),
   rename: (id, name) => j('recordings/' + id, body('PATCH', { name })),
   remove: (id) => j('recordings/' + id, { method: 'DELETE' }),
-  transcribe: (id, model, speakerLabels) => j(`recordings/${id}/transcribe`, body('POST', { model, speakerLabels })),
+  transcribe: (id) => j(`recordings/${id}/transcribe`, { method: 'POST' }),
+  notes: (id) => j(`recordings/${id}/notes`, { method: 'POST' }),
+  liveToken: () => j('live/token', { method: 'POST' }),
+  live: (r, data) => j(`recordings/${r.id}/live`, body('POST', { ...meta(r), ...data })),
+  notifications: () => j('notifications'),
+  seen: () => j('notifications/seen', { method: 'POST' }),
+  tokens: () => j('tokens'),
+  createToken: (name) => j('tokens', body('POST', { name })),
+  revokeToken: (id) => j('tokens/' + id, { method: 'DELETE' }),
 };
