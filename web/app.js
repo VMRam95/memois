@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { MODELS, DEFAULT_MODEL, api } from './api.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');
@@ -59,7 +59,10 @@ function parseRoute() {
 // Offline keeps the last team list; local recordings always show.
 async function load({ remote = true } = {}) {
   if (remote && navigator.onLine) {
-    try { state.server = await api.list(); } catch { /* offline or server down: keep the last list */ }
+    try {
+      state.me ??= (await api.me()).email; // opened offline: learn who we are once back online
+      state.server = await api.list();
+    } catch { /* offline or server down: keep the last list */ }
   }
   const local = (await db.all()).map((r) => ({ ...r, local: true, owner: state.me }));
   const ids = new Set(local.map((r) => r.id));
@@ -557,7 +560,7 @@ async function stopRecording(reason) {
   navigator.storage?.persist?.();
   location.hash = '#/r/' + r.id;
   draw();
-  toast(reason || 'Recording saved. Uploading it to the TMF server.');
+  toast(reason || (navigator.onLine ? 'Recording saved. Uploading it to the TMF server.' : 'Recording saved on this device. It uploads when you are back online.'));
   if (reason && document.visibilityState === 'hidden') notify('Recording stopped', reason, r.id);
   uploadLocal(r.id);
 }
@@ -833,7 +836,6 @@ document.addEventListener('visibilitychange', () => {
 // ---------- start ----------
 
 async function init() {
-  try { state.me = (await api.me()).email; } catch { /* offline: the outbox still works */ }
   let recovered = 0;
   for (const r of await db.all()) {
     if (r.status === 'recording' && (await seal(r, true))) recovered++;

@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.1.1",
+    "date": "2026-12-04",
+    "title": "Fixes",
+    "items": [
+      { "title": "Your recordings stay yours", "text": "If you opened Memois without a connection, your own recordings could show up as someone else's once back online. Fixed." }
+    ]
+  },
+  {
     "version": "1.1.0",
     "date": "2026-12-04",
     "title": "Memois for the whole TMF team",
