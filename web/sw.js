@@ -35,7 +35,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data?.json() ?? {}; } catch { d = { body: e.data?.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Notes', { body: d.body, icon: 'icons/icon-192.png', data: { url: d.url } }));
+  e.waitUntil(self.registration.showNotification(d.title || 'Notes', { body: d.body, icon: 'icons/icon-192.png', badge: 'icons/mark-128.png', data: { url: d.url } }));
 });
 
 self.addEventListener('notificationclick', (e) => {

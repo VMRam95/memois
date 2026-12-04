@@ -31,8 +31,10 @@ const login = await listen((req, res) => {
 // ElevenLabs stub: single-use tokens, and batch Scribe with two speakers. A file named "broken" fails.
 const w = (text, start, speaker_id, type = 'word') => ({ text, start, end: start + 0.4, type, speaker_id });
 let scribeFails = false;
+let scribeHold = null; // a promise: Scribe answers only when the test lets it
 const xi = await listen(async (req, res) => {
   for await (const _ of req); // drain the upload
+  if (scribeHold && req.url.endsWith('speech-to-text')) await scribeHold;
   res.writeHead(scribeFails && req.url.endsWith('speech-to-text') ? 422 : 200, { 'content-type': 'application/json' });
   if (req.url.endsWith('realtime_scribe')) return res.end('{"token":"single-use"}');
   if (scribeFails) return res.end('{"detail":{"message":"Audio could not be decoded (mock)."}}');
@@ -202,6 +204,15 @@ await check('settings: ElevenLabs only, Cortex notes, notifications on', async (
   assert.doesNotMatch(await page.textContent('#view'), /AssemblyAI/);
   await page.getByRole('button', { name: 'Turn on' }).click();
   await page.getByText('Notifications are on.').waitFor();
+  const rel = page.getByRole('checkbox', { name: /new version of Notes/ });
+  assert.ok(await rel.isChecked(), 'every kind is on by default');
+  await rel.uncheck();
+  await page.getByText('Notification settings saved.').waitFor();
+  assert.equal((await (await page.request.get(BASE + 'api/me')).json()).prefs.release, false, 'saved in the profile');
+  await page.reload();
+  assert.equal(await page.getByRole('checkbox', { name: /new version of Notes/ }).isChecked(), false);
+  await page.getByRole('checkbox', { name: /new version of Notes/ }).check();
+  await page.getByText('Notification settings saved.').waitFor();
   await noOverflow(page);
   await shot(page, '06-settings-mobile');
 });
@@ -392,6 +403,39 @@ await check('a failed transcription shows a recoverable error; delete asks in a 
   assert.match(await page.locator('.detail .meta').innerText(), /^You ·/);
   await shot(page, '21-error-mobile');
   scribeFails = false;
+  // The tapped button shows its own spinner and ignores taps while its request is on the way (held here).
+  let send;
+  const held = new Promise((r) => { send = r; });
+  await page.route('**/api/recordings/*/transcribe', async (route) => { await held; await route.continue(); });
+  let finish;
+  scribeHold = new Promise((r) => { finish = r; });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.locator('.actions button[aria-busy=true]', { hasText: 'Try again' }).waitFor();
+  await page.getByRole('button', { name: 'Try again' }).click({ force: true }); // a second tap does nothing
+  await shot(page, '21b-busy-button-mobile');
+  send();
+  // ElevenLabs reports no progress for a file, so Notes shows an estimate until it is done.
+  await page.locator('.progress-box progress').waitFor();
+  await page.waitForFunction(() => /^\d+%$/.test(document.querySelector('.progress-box .pct')?.textContent ?? '') && document.querySelector('.item .chip .pct'));
+  await page.waitForTimeout(1200);
+  await shot(page, '21c-transcribing-progress-mobile');
+  finish();
+  scribeHold = null;
+  await page.getByRole('button', { name: 'Share audio, transcript and notes' }).waitFor({ timeout: 20000 });
+  assert.ok(await page.locator('.progress-box').count() === 0, 'the estimate goes away when it is done');
+  await page.unroute('**/api/recordings/*/transcribe');
+  // Share: "Preparing…" with a spinner while a long audio downloads (held here), then the sheet or the files.
+  let sendAudio;
+  const audioHeld = new Promise((r) => { sendAudio = r; });
+  await page.route('**/api/recordings/*/audio', async (route) => { if (route.request().method() === 'GET') await audioHeld; await route.continue(); });
+  await page.reload(); // forget the copy this phone uploaded, so the audio comes from the server
+  await page.getByRole('button', { name: 'Share audio, transcript and notes' }).click();
+  await page.locator('[data-action=share][aria-busy=true]', { hasText: 'Preparing…' }).waitFor();
+  await shot(page, '21d-share-preparing-mobile');
+  sendAudio();
+  await page.locator('[data-action=share]:not([aria-busy])').waitFor(); // shared, downloaded or "Ready: tap to share"
+  assert.match(await page.locator('[data-action=share] .lbl').textContent(), /^(Share audio, transcript and notes|Ready: tap to share)$/, 'Preparing… goes away');
+  await page.unroute('**/api/recordings/*/audio');
   await page.getByRole('button', { name: 'Delete' }).click();
   await page.locator('#modal[open]', { hasText: 'Delete this recording?' }).waitFor();
   await page.waitForTimeout(300);

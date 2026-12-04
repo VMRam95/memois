@@ -21,7 +21,7 @@ const store = {
 // full = complete recordings (transcript, notes, live segments) for the ones that were opened.
 const state = {
   recordings: [], server: [], me: null, notesEnabled: true, full: {}, q: '', f: store.get('filters', { who: '', when: '', status: '' }), pg: 1, dq: '', tab: 'notes',
-  changelog: [], notifs: { items: [], seenAt: Date.now() }, tokens: null, installPrompt: null, waiting: null, listScroll: 0, page: null,
+  changelog: [], notifs: { items: [], seenAt: Date.now() }, upPct: {}, prefs: { live: true, transcript: true, release: true }, tokens: null, installPrompt: null, waiting: null, listScroll: 0, page: null,
   actaPane: 'transcript', actaSeen: {},
 };
 const uploading = new Set();
@@ -92,7 +92,27 @@ const STATUS = {
   failed: ['Failed', 'err'],
 };
 const ic = (name, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const chip = (r) => { const [label, kind] = STATUS[r.status] ?? ['', '']; return `<span class="chip ${kind ? 'chip-' + kind : ''}">${kind === 'live' ? '<i class="live" aria-hidden="true"></i>' : ''}${label}</span>`; };
+const chip = (r) => {
+  const [label, kind] = STATUS[r.status] ?? ['', ''];
+  const pct = progressPct(r);
+  return `<span class="chip ${kind ? 'chip-' + kind : ''}">${kind === 'live' ? '<i class="live" aria-hidden="true"></i>' : ''}${label}${pct === null ? '' : ` <span class="pct" data-pct="${r.id}">${pct}%</span>`}</span>`;
+};
+// Upload: real bytes sent. Transcription: ElevenLabs reports no progress for a file, so it is estimated.
+// ponytail: about 20 s plus 8 % of the audio length, held at 95 % until the server says done.
+function progressPct(r) {
+  if (r.status === 'uploading') return state.upPct[r.id] ?? 0;
+  if (r.status !== 'processing' || !r.processingAt) return null;
+  return Math.max(1, Math.min(95, Math.floor(((Date.now() - r.processingAt) / (20_000 + (r.durationMs || 0) * 0.08)) * 100)));
+}
+function paintPct() {
+  document.querySelectorAll('[data-pct]').forEach((el) => {
+    const r = state.recordings.find((x) => x.id === el.dataset.pct);
+    const v = r ? progressPct({ ...r, ...(state.full[r.id] ?? {}) }) : null;
+    if (v === null) return;
+    if (el.tagName === 'PROGRESS') el.value = v; else el.textContent = v + '%';
+  });
+}
+setInterval(paintPct, 1000);
 
 function parseRoute() {
   const [, page = '', id = null] = (location.hash.slice(1) || '/').split('/');
@@ -112,6 +132,7 @@ async function load({ remote = true } = {}) {
         const me = await api.me();
         state.me = me.email;
         state.notesEnabled = me.notesEnabled;
+        if (me.prefs) state.prefs = me.prefs;
         paintAccount();
       }
       state.server = await api.list();
@@ -161,7 +182,7 @@ async function uploadLocal(id) {
     const r = await patch(id, { status: 'uploading', error: null });
     if (!r) return;
     const blob = await db.audio(id);
-    const saved = await api.upload(r, blob);
+    const saved = await api.upload(r, blob, (k) => { state.upPct[id] = Math.round(k * 100); paintPct(); });
     audioCache.set(id, Promise.resolve(blob));
     await db.remove(id);
     await merge(saved);
@@ -170,6 +191,7 @@ async function uploadLocal(id) {
     await patch(id, { status: 'pending', error: err.api ? err.message : 'Upload failed. Notes retries when you are back online.' });
   } finally {
     uploading.delete(id);
+    delete state.upPct[id];
   }
 }
 
@@ -445,13 +467,14 @@ function detailHtml(r) {
     ${['recording', 'live', 'interrupted'].includes(f.status) && !f.bytes ? '' : '<div id="player-slot"></div>'}
     <div class="actions">
       ${transcribe}
-      ${f.status === 'done' ? `<button class="btn btn-primary" type="button" data-action="share" data-id="${f.id}">${ic('share')}Share audio, transcript and notes</button>` : ''}
-      ${live || f.status === 'recording' ? '' : `<button class="btn btn-ghost" type="button" data-action="save-audio" data-id="${f.id}">${ic('save')}Save audio</button>`}
+      ${f.status === 'done' ? `<button class="btn btn-primary" type="button" data-action="share" data-id="${f.id}">${ic('share')}<span class="lbl">${ready.has('share:' + f.id) ? READY : 'Share audio, transcript and notes'}</span></button>` : ''}
+      ${live || f.status === 'recording' ? '' : `<button class="btn btn-ghost" type="button" data-action="save-audio" data-id="${f.id}">${ic('save')}<span class="lbl">${ready.has('save-audio:' + f.id) ? READY : 'Save audio'}</span></button>`}
       ${own && !live ? `<button class="btn btn-ghost btn-danger" type="button" data-action="delete" data-id="${f.id}"${['recording', 'uploading'].includes(f.status) ? ' disabled' : ''}>${ic('delete')}Delete</button>` : ''}
     </div>
     ${f.local && f.status === 'pending' ? '<p class="hint">Saved on this device. It goes to the TMF server as soon as there is a connection.</p>' : ''}
     ${f.error && ['failed', 'pending'].includes(f.status) ? `<p class="error" role="alert">${esc(f.error)}</p>` : ''}
-    ${f.status === 'processing' ? '<p class="progress"><span class="spinner" aria-hidden="true"></span> ElevenLabs Scribe v3 is transcribing with speakers. Then Cortex writes the notes. You can close Notes meanwhile.</p>' : ''}
+    ${progressPct(f) === null ? '' : `<div class="progress-box"><p class="progress"><span class="spinner" aria-hidden="true"></span><span>${f.status === 'uploading' ? 'Uploading to the TMF server.' : 'ElevenLabs Scribe v3 is transcribing with speakers, then Cortex writes the notes. You can close Notes meanwhile; you get a notice when it is ready.'}</span><strong class="pct" data-pct="${f.id}">${progressPct(f)}%</strong></p>
+      <progress max="100" value="${progressPct(f)}" data-pct="${f.id}" aria-label="${f.status === 'uploading' ? 'Upload' : 'Transcription, estimated'}"></progress></div>`}
     ${notifyOffer(f)}
     ${sections ? `<div class="dsearch"><label class="sr-only" for="dq">Search in this recording</label><input id="dq" type="search" placeholder="Search in this recording" value="${esc(state.dq)}" autocomplete="off" enterkeyhint="search"></div>
       <div id="d-panels">${panelsHtml(f)}</div>` : ''}
@@ -509,6 +532,15 @@ function viewAgents() {
   </div>`;
 }
 
+function prefsHtml() {
+  const row = (k, label, hint) => `<label class="pref"><input type="checkbox" data-pref="${k}"${state.prefs[k] ? ' checked' : ''}><span><strong>${label}</strong><span class="hint">${hint}</span></span></label>`;
+  return `<fieldset class="prefs"><legend>Tell me when</legend>
+    ${row('live', 'A teammate starts recording', 'So you can follow the live minutes.')}
+    ${row('transcript', 'My transcript is ready, or it failed', 'When ElevenLabs finishes a recording you made.')}
+    ${row('release', 'There is a new version of Notes', 'What changed, in What’s new.')}</fieldset>
+    <p class="hint">Saved in your TMF profile: it applies to the bell, pop-ups and system notifications on all your devices.</p>`;
+}
+
 function notifySettings() {
   if (!canNotify()) {
     return isIOS() && !isStandalone()
@@ -518,6 +550,7 @@ function notifySettings() {
   if (Notification.permission === 'denied') return '<p>Notifications are blocked for this site. Allow them in your browser or system settings.</p>';
   if (Notification.permission === 'granted' && store.get('notify', false)) {
     return `<p>On. You get a system notification when your transcript is ready, a teammate goes live or a recording stops by itself.</p>
+      ${isStandalone() || isIOS() ? '' : '<p class="hint">On a computer the browser appears as the sender. Install Notes (below) and its notifications show the Notes icon.</p>'}
       <div class="row"><button class="btn btn-ghost btn-small" type="button" data-action="notify-test">Send a test</button>
       <button class="btn btn-ghost btn-small" type="button" data-action="notify-off">Turn off</button></div>`;
   }
@@ -541,7 +574,8 @@ function viewSettings() {
       <p>Every recording is transcribed with <strong>ElevenLabs Scribe v3</strong>, with speakers, as soon as it uploads. While you record, <strong>Scribe v3 Realtime</strong> writes the live transcript.</p>
       <p>${state.notesEnabled ? 'The summary, key points, decisions and tasks are written by <strong>Cortex</strong>, the same engine as Matrix.' : 'AI notes are not set up on the server.'}</p>
       <p class="hint">Notes uses the TMF team accounts. There is no key to add.</p></section>
-    <section class="card" aria-labelledby="h-nt"><h2 id="h-nt">Notifications</h2>${notifySettings()}</section>
+    <section class="card" aria-labelledby="h-nt"><h2 id="h-nt">Notifications</h2>${prefsHtml()}
+      <h3 class="sub-h">System notifications on this device</h3>${notifySettings()}</section>
     <section class="card" aria-labelledby="h-in"><h2 id="h-in">Install</h2>${installSettings()}</section>
     <section class="card" aria-labelledby="h-st"><h2 id="h-st">Storage</h2>
       <p id="storage">Checking space…</p>
@@ -858,7 +892,7 @@ function paintAccount() {
 }
 
 const NICON = { live: ic('live', 'ic-live'), transcript: ic('transcript'), release: ic('bell') };
-const forMe = (n) => (n.to === null || n.to === state.me) && n.except !== state.me;
+const forMe = (n) => (n.to === null || n.to === state.me) && n.except !== state.me && state.prefs[n.kind] !== false;
 
 function paintBell() {
   const unread = state.notifs.items.filter((n) => n.at > state.notifs.seenAt).length;
@@ -886,17 +920,19 @@ function listenNotifs() {
     if (n.kind === 'live' || n.kind === 'transcript') load().then(refresh);
     if (document.visibilityState === 'visible') {
       if (n.kind === 'live') toast(n.body, { href: n.url, label: 'Follow live' });
-      if (n.kind === 'transcript' && parseRoute().id !== n.url?.split('/').pop()) toast(`Transcript ready: ${n.body}`, { href: n.url, label: 'Open' });
+      if (n.kind === 'transcript' && parseRoute().id !== n.url?.split('/').pop()) toast(`${n.title}: ${n.body}`, { href: n.url, label: 'Open' });
       if (n.kind === 'release') toast(n.title, { href: '#/news', label: "What's new" });
     } else if (n.kind !== 'release') {
-      notify(n.title, n.body, n.url?.split('/').pop());
+      notify(n.title, n.body, n.url);
     }
   });
 }
 
-async function notify(title, body, id) {
+// icon: the Notes tile next to the text; badge: the status bar glyph on Android (alpha only). The app that
+// "sends" it is the browser unless Notes is installed: then the system shows the Notes icon there too.
+async function notify(title, body, url) {
   if (!store.get('notify', false) || !canNotify() || Notification.permission !== 'granted') return;
-  const opts = { body, icon: 'icons/icon-192.png', tag: id || 'notes', data: { url: id ? './#/r/' + id : './' } };
+  const opts = { body, icon: new URL('icons/icon-192.png', location.href).href, badge: new URL('icons/mark-128.png', location.href).href, tag: url || 'notes', data: { url: './' + (url || '') } };
   const reg = await navigator.serviceWorker?.getRegistration();
   if (reg) reg.showNotification(title, opts);
   else new Notification(title, opts);
@@ -1246,6 +1282,44 @@ async function audioFile(id) {
   return new File([blob], `${r.name.replace(/[\\/:*?"<>|]+/g, '-')}.${ext}`, { type: r.mimeType.split(';')[0] });
 }
 
+// Sharing needs a fresh tap, and fetching a long recording can outlast it (the browser then refuses
+// silently). So: "Preparing…" while it downloads; if the tap has expired by then, the button turns into
+// "Ready: tap to share" and the next tap shares straight away.
+const READY = 'Ready: tap to share';
+const ready = new Map(); // 'action:id' -> { payloads, files, text }
+function label(el, text) {
+  const b = document.querySelector(`[data-action="${el.dataset.action}"][data-id="${el.dataset.id}"] .lbl`);
+  if (!b) return;
+  b.dataset.label ??= b.textContent;
+  b.textContent = text ?? b.dataset.label;
+}
+async function shareOrDownload(el, prepare) {
+  const key = `${el.dataset.action}:${el.dataset.id}`;
+  let p = ready.get(key);
+  if (!p) {
+    label(el, 'Preparing…');
+    p = await prepare();
+    if (!p) return label(el, null);
+    if (navigator.userActivation && !navigator.userActivation.isActive && p.payloads.some((d) => navigator.canShare?.(d))) {
+      ready.set(key, p);
+      label(el, READY);
+      return toast('Ready. Tap again to share it.');
+    }
+  }
+  ready.delete(key);
+  for (const data of p.payloads) {
+    if (!navigator.canShare?.(data)) continue;
+    try { await navigator.share(data); return label(el, null); } catch (e) {
+      if (e.name === 'AbortError') return label(el, null);
+      if (e.name === 'NotAllowedError') { ready.set(key, p); label(el, READY); return toast('Ready. Tap again to share it.'); }
+    }
+  }
+  label(el, null);
+  p.files.forEach(download);
+  if (!p.text) return toast('Audio saved to your downloads.');
+  try { await navigator.clipboard.writeText(p.text); toast('Audio and notes downloaded. The text is also copied.'); } catch { toast('Audio and notes downloaded.'); }
+}
+
 function download(file) {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
   a.click();
@@ -1297,33 +1371,22 @@ const actions = {
   page(el) { state.pg = Number(el.dataset.pg); renderList(); $('.finder')?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
   'focus-search'() { $('#q')?.focus(); },
   news: openNews,
-  async 'save-audio'(el) {
+  'save-audio': (el) => shareOrDownload(el, async () => {
     const file = await audioFile(el.dataset.id);
-    if (!file) return;
-    if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: file.name }); return; } catch (e) { if (e.name === 'AbortError') return; }
-    }
-    download(file);
-  },
+    return file && { payloads: [{ files: [file], title: file.name }], files: [file] };
+  }),
   // Sends the audio file and a text file with the notes and transcript. Where the browser cannot share
   // files, it downloads both and copies the text.
-  async share(el) {
+  share: (el) => shareOrDownload(el, async () => {
     const r = state.recordings.find((x) => x.id === el.dataset.id);
     const f = { ...r, ...(state.full[r?.id] ?? {}) };
-    if (!f.transcript) return toast('The transcript is still loading. Try again in a moment.');
+    if (!f.transcript) { toast('The transcript is still loading. Try again in a moment.'); return null; }
     const text = shareText(r, f);
     const file = await audioFile(r.id);
-    if (!file) return;
+    if (!file) return null;
     const textFile = new File([text], file.name.replace(/\.\w+$/, '.txt'), { type: 'text/plain' });
-    const payloads = [{ files: [file, textFile], title: r.name, text }, { files: [file, textFile], title: r.name }];
-    for (const data of payloads) {
-      if (!navigator.canShare?.(data)) continue;
-      try { await navigator.share(data); return; } catch (e) { if (e.name === 'AbortError') return; }
-    }
-    download(file);
-    download(textFile);
-    try { await navigator.clipboard.writeText(text); toast('Audio and notes downloaded. The text is also copied.'); } catch { toast('Audio and notes downloaded.'); }
-  },
+    return { payloads: [{ files: [file, textFile], title: r.name, text }, { files: [file, textFile], title: r.name }], files: [file, textFile], text };
+  }),
   async delete(el) {
     const r = state.recordings.find((x) => x.id === el.dataset.id);
     if (!r || !(await ask({ title: 'Delete this recording?', text: `“${r.name}”, its transcript and notes will be deleted for everyone at TMF. This cannot be undone.`, ok: 'Delete', danger: true }))) return;
@@ -1360,7 +1423,7 @@ const actions = {
   'notify-on': enableNotifications,
   'notify-no': () => { store.set('notifyAsked', true); refresh(); },
   'notify-off': () => { store.set('notify', false); refresh(); },
-  'notify-test': () => notify('Notes', 'Notifications are working.', null),
+  'notify-test': () => notify('Notes', 'Notifications are working.', '#/settings'),
   install,
   'dismiss-install': () => { store.set('installDismissed', true); refresh(); },
   tour: startTour,
@@ -1389,7 +1452,14 @@ document.addEventListener('click', (e) => {
     if (n.getAttribute('href') === '#/news') { e.preventDefault(); openNews(); }
   }
   const el = e.target.closest('[data-action]');
-  if (el && !el.disabled) actions[el.dataset.action]?.(el, e);
+  if (!el || el.disabled || el.getAttribute('aria-busy') === 'true') return;
+  const run = actions[el.dataset.action]?.(el, e);
+  // Every async action: its own button shows a spinner and ignores taps until it settles (no double uploads,
+  // shares or deletes). A repaint may replace the button meanwhile; then there is nothing to restore.
+  if (run instanceof Promise && el.matches('button')) {
+    el.setAttribute('aria-busy', 'true');
+    run.catch(() => {}).finally(() => el.removeAttribute('aria-busy'));
+  }
 });
 
 document.addEventListener('input', (e) => {
@@ -1405,6 +1475,15 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('change', (e) => {
   const t = e.target;
+  if (t.dataset.pref) {
+    const k = t.dataset.pref, prev = state.prefs;
+    state.prefs = { ...prev, [k]: t.checked };
+    t.disabled = true;
+    api.savePrefs({ [k]: t.checked })
+      .then((p) => { state.prefs = p; loadNotifs(); toast('Notification settings saved.'); },
+        (err) => { state.prefs = prev; t.checked = !!prev[k]; toast(err.api ? err.message : 'Could not save. Check your connection.'); })
+      .finally(() => { t.disabled = false; });
+  }
   if (t.dataset.filter) { state.f = { ...state.f, [t.dataset.filter]: t.value }; store.set('filters', state.f); state.pg = 1; renderList(); }
   if (t.id === 'name') api.rename(t.dataset.id, t.value.trim() || 'Untitled meeting').then(merge, (err) => toast(err.api ? err.message : 'Could not rename. Check your connection.'));
 });

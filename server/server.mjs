@@ -168,6 +168,9 @@ async function drainInbox() {
   }
 }
 const forMe = (n, me) => (n.to === null || n.to === me) && n.except !== me;
+const PREFS = () => join(DATA, 'prefs.json');
+export const NOTIFY_KINDS = ['live', 'transcript', 'release'];
+const prefsOf = async (me) => ({ live: true, transcript: true, release: true, ...(await readJson(PREFS(), {}))[me] });
 
 // ---------- ElevenLabs ----------
 
@@ -233,7 +236,8 @@ async function transcribe(id) {
       makeNotes(id, 'final');
     }
   } catch (err) {
-    await update(id, () => ({ status: 'failed', error: err.message }));
+    const failed = await update(id, () => ({ status: 'failed', error: err.message }));
+    if (failed) notify({ kind: 'transcript', to: failed.owner, title: 'Transcription failed', body: failed.name, url: '#/r/' + id });
   } finally {
     transcribing.delete(id);
   }
@@ -364,7 +368,17 @@ async function handle(req, res) {
 
   const [, , section, id, sub] = url.pathname.split('/'); // '', 'api', section, id, sub
 
-  if (section === 'me' && req.method === 'GET') return send(res, 200, { email: me, agent: who.agent, notesEnabled: !!CORTEX_TOKEN });
+  if (section === 'me' && !id && req.method === 'GET') return send(res, 200, { email: me, agent: who.agent, notesEnabled: !!CORTEX_TOKEN, prefs: await prefsOf(me) });
+  if (section === 'me' && id === 'prefs' && req.method === 'PUT') {
+    const body = await json(req);
+    const next = await locked('prefs', async () => {
+      const all = await readJson(PREFS(), {});
+      all[me] = { ...(await prefsOf(me)), ...Object.fromEntries(NOTIFY_KINDS.filter((k) => typeof body[k] === 'boolean').map((k) => [k, body[k]])) };
+      await writeJson(PREFS(), all);
+      return all[me];
+    });
+    return send(res, 200, next);
+  }
 
   if (section === 'live') {
     // Single-use ElevenLabs token so the browser streams to Scribe live without seeing the team key.
@@ -379,7 +393,8 @@ async function handle(req, res) {
   if (section === 'notifications') {
     if (!id && req.method === 'GET') {
       const seen = (await readJson(SEEN(), {}))[me] ?? 0;
-      return send(res, 200, { seenAt: seen, items: (await readJson(NOTIFS(), [])).filter((n) => forMe(n, me)).slice(0, 50) });
+      const prefs = await prefsOf(me);
+      return send(res, 200, { seenAt: seen, items: (await readJson(NOTIFS(), [])).filter((n) => forMe(n, me) && prefs[n.kind] !== false).slice(0, 50) });
     }
     if (id === 'seen' && req.method === 'POST') {
       await locked('seen', async () => { const all = await readJson(SEEN(), {}); all[me] = Date.now(); await writeJson(SEEN(), all); });
@@ -460,7 +475,7 @@ async function handle(req, res) {
     const saved = await locked(id, async () => {
       const cur = (await load(id)) ?? fresh(id, me, meta);
       const next = {
-        ...cur, bytes, uploadedAt: now, updatedAt: now, status: 'processing', error: null,
+        ...cur, bytes, uploadedAt: now, updatedAt: now, status: 'processing', processingAt: now, error: null,
         durationMs: Number(meta.durationMs) || cur.durationMs, mimeType: MIME.test(meta.mimeType) ? meta.mimeType : cur.mimeType,
       };
       await save(next);
@@ -484,7 +499,7 @@ async function handle(req, res) {
   if (sub === 'transcribe' && req.method === 'POST') {
     if (r.status === 'processing' || r.status === 'live') return send(res, 200, view(r));
     if (!(await stat(audioPath(id)).catch(() => null))) return send(res, 409, { error: 'The audio has not been uploaded yet.' });
-    const next = await update(id, () => ({ status: 'processing', error: null }));
+    const next = await update(id, () => ({ status: 'processing', processingAt: Date.now(), error: null }));
     transcribe(id);
     return send(res, 202, view(next));
   }

@@ -43,7 +43,7 @@ live, and agents can read it with a personal read-only token.
 
 | Method and path | Who | Does |
 |---|---|---|
-| `GET api/me` | any | `{ email, agent, notesEnabled }` |
+| `GET api/me`, `PUT api/me/prefs` | any / user | `{ email, agent, notesEnabled, prefs }`; prefs `{ live, transcript, release }` mute those notices everywhere |
 | `GET api/recordings`, `GET api/recordings/<id>` | any | list (newest first, with `text` for search) / one with transcript and notes |
 | `PUT` / `GET api/recordings/<id>/audio` | owner / any | upload (metadata in `x-memois-meta`, max 1 GB) / the audio |
 | `POST api/recordings/<id>/live` | owner | live segments and partial line |

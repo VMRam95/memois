@@ -27,7 +27,7 @@ const xi = await listen(async (req, res) => {
   const form = await new Response(raw, { headers: { 'content-type': req.headers['content-type'] } }).formData();
   scribe.models.push(form.get('model_id'));
   scribe.bytes = form.get('file').size;
-  const ok = form.get('model_id') === 'scribe_v2' && form.get('diarize') === 'true';
+  const ok = form.get('model_id') === 'scribe_v2' && form.get('diarize') === 'true' && scribe.bytes !== 13; // 13 bytes = a file Scribe cannot read
   res.writeHead(ok ? 200 : 422, { 'content-type': 'application/json' });
   const w = (text, start, speaker_id, type = 'word') => ({ text, start, end: start + 0.3, type, speaker_id });
   res.end(JSON.stringify(ok ? { text: 'Hola. Soy Bob, lo despliego el viernes.', language_code: 'spa', words: [w('Hola.', 0.1, 'speaker_0'), w(' ', 0.4, 'speaker_0', 'spacing'), w('(risas)', 0.5, 'speaker_1', 'audio_event'), w('Soy Bob, lo despliego el viernes.', 1.2, 'speaker_1')] } : { detail: { message: 'model not available' } }));
@@ -99,7 +99,7 @@ async function sse(path, token, match) {
 test('identity: TMF cookie required', async () => {
   assert.equal((await call('/me')).status, 401);
   assert.equal((await call('/me', 'tok-evil')).status, 401);
-  assert.deepEqual(await json('/me', 'tok-ana'), { email: 'ana@themindfactory.es', agent: false, notesEnabled: true });
+  assert.deepEqual(await json('/me', 'tok-ana'), { email: 'ana@themindfactory.es', agent: false, notesEnabled: true, prefs: { live: true, transcript: true, release: true } });
   const out = await call('/logout', null, { redirect: 'manual' });
   assert.equal(out.status, 302);
   assert.match(out.headers.get('set-cookie'), /tmfint_access_token=; Domain=\.internal\.themindfactory\.es; Path=\/; Max-Age=0/);
@@ -202,6 +202,27 @@ test('release announcement reaches everyone, and the bell remembers what was see
   assert.ok(rel.at > bob.seenAt);
   await post('/notifications/seen', 'tok-bob', {});
   assert.ok((await json('/notifications', 'tok-bob')).seenAt >= rel.at);
+});
+
+test('notification preferences, and the owner hears when a transcription fails', async () => {
+  assert.deepEqual((await json('/me', 'tok-bob')).prefs, { live: true, transcript: true, release: true });
+  const put = (body) => call('/me/prefs', 'tok-bob', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  assert.deepEqual(await put({ release: false, live: 'no', other: true }), { live: true, transcript: true, release: false }, 'known kinds and booleans only');
+  assert.equal((await json('/me', 'tok-bob')).prefs.release, false, 'kept for the next session');
+  assert.ok(!(await json('/notifications', 'tok-bob')).items.some((n) => n.kind === 'release'), 'a muted kind leaves the bell');
+  assert.ok((await json('/notifications', 'tok-ana')).items.some((n) => n.kind === 'release'), 'other people keep theirs');
+
+  const BAD = '7d1e2f3a-4b5c-4d6e-8f70-112233445566';
+  const meta = encodeURIComponent(JSON.stringify({ name: 'Broken audio', durationMs: 1000, mimeType: 'audio/webm', createdAt: Date.now() }));
+  const up = await (await call(`/recordings/${BAD}/audio`, 'tok-bob', { method: 'PUT', headers: { 'x-memois-meta': meta }, body: 'not an audio!' })).json();
+  assert.equal(up.status, 'processing');
+  assert.ok(up.processingAt > 0, 'the app estimates progress from processingAt');
+  await until(async () => (await json(`/recordings/${BAD}`, 'tok-bob')).status === 'failed', 'the failed transcription');
+  const n = await until(async () => (await json('/notifications', 'tok-bob')).items.find((x) => x.title === 'Transcription failed'), 'the failure notice');
+  assert.equal(n.url, '#/r/' + BAD);
+  assert.ok(!(await json('/notifications', 'tok-ana')).items.some((x) => x.title === 'Transcription failed'), 'only the owner is told');
+  assert.equal((await call(`/recordings/${BAD}`, 'tok-bob', { method: 'DELETE' })).status, 200);
+  assert.equal((await call('/me/prefs', 'nt_fake', { method: 'PUT', body: '{}' })).status, 401);
 });
 
 test('owner rights and paths', async () => {

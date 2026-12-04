@@ -222,6 +222,9 @@ optgroup { font-style: normal; color: var(--muted); }
 .utterances li:has(.spk-2) { border-left-color: color-mix(in srgb, var(--spk-2) 45%, transparent); }
 .utterances li:has(.spk-3) { border-left-color: color-mix(in srgb, var(--spk-3) 45%, transparent); }
 .utterances li:has(.spk-4) { border-left-color: color-mix(in srgb, var(--spk-4) 45%, transparent); }
+button[aria-busy=true] { cursor: progress; }
+.btn[aria-busy=true]::before { content: ""; width: 14px; height: 14px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+.btn[aria-busy=true] .ic { display: none; }
 .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; opacity: .85; }
 
 /* ---------- guides & news ---------- */
@@ -455,6 +458,23 @@ mark { background: color-mix(in srgb, var(--warn-fg) 30%, transparent); color: v
 .facts .mono { font-size: 11px; }
 .live-banner { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--err-line); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--err-bg) 70%, transparent); color: var(--text); font-size: .875rem; }
 .progress { display: flex; gap: 10px; align-items: center; color: var(--info-fg); }
+.prefs { display: grid; gap: 4px; margin: 0 0 6px; padding: 0; border: 0; }
+.prefs legend { margin-bottom: 6px; padding: 0; color: var(--text-2); font-size: .8125rem; }
+.pref { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+.pref:hover { background: var(--hover); }
+.pref input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--brand); }
+.pref > span { display: grid; gap: 2px; }
+.pref .hint { margin: 0; }
+.sub-h { margin: 18px 0 6px; font-size: .9375rem; font-weight: 600; }
+.progress-box { display: grid; gap: 8px; margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 78%, transparent); }
+.progress-box .progress { margin: 0; align-items: flex-start; }
+.progress-box .spinner { flex: none; margin-top: 3px; }
+.pct { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.progress-box .pct { margin-left: auto; color: var(--text); }
+.progress-box progress { width: 100%; height: 6px; border: 0; border-radius: 999px; appearance: none; background: var(--border); color: var(--brand); overflow: hidden; }
+.progress-box progress::-webkit-progress-bar { background: var(--border); border-radius: 999px; }
+.progress-box progress::-webkit-progress-value { background: currentColor; border-radius: 999px; transition: width 900ms linear; }
+.progress-box progress::-moz-progress-bar { background: currentColor; border-radius: 999px; }
 
 /* ---------- groups with their own search ---------- */
 .group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; }

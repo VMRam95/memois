@@ -1,16 +1,15 @@
 // Client for the Notes team server (server/server.mjs), behind the TMF login. The server holds the
 // ElevenLabs team key and talks to Cortex; the browser only ever sees single-use live tokens.
+function failure(status, b) {
+  if (status === 401) {
+    location.href = b.loginUrl || `https://auth-internal.internal.themindfactory.es/login?redirect=${encodeURIComponent(location.href)}`;
+    return Object.assign(new Error('Your TMF session expired. Sign in again.'), { api: true });
+  }
+  return Object.assign(new Error(b.error || `Server error ${status}`), { api: true, status });
+}
 async function call(path, init = {}) {
   const res = await fetch('api/' + path, { credentials: 'same-origin', ...init });
-  if (res.status === 401) {
-    const b = await res.json().catch(() => ({}));
-    location.href = b.loginUrl || `https://auth-internal.internal.themindfactory.es/login?redirect=${encodeURIComponent(location.href)}`;
-    throw Object.assign(new Error('Your TMF session expired. Sign in again.'), { api: true });
-  }
-  if (!res.ok) {
-    const b = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(b.error || `Server error ${res.status}`), { api: true, status: res.status });
-  }
+  if (!res.ok) throw failure(res.status, await res.json().catch(() => ({})));
   return res;
 }
 const j = (path, init) => call(path, init).then((r) => r.json());
@@ -22,11 +21,22 @@ export const api = {
   list: () => j('recordings'),
   get: (id) => j('recordings/' + id),
   audio: (id) => call(`recordings/${id}/audio`).then((r) => r.blob()),
-  upload: (r, blob) => j(`recordings/${r.id}/audio`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/octet-stream', 'x-memois-meta': encodeURIComponent(JSON.stringify(meta(r))) },
-    body: blob,
+  // XMLHttpRequest, not fetch: only it reports upload progress. onProgress gets 0..1.
+  upload: (r, blob, onProgress) => new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', `api/recordings/${r.id}/audio`);
+    x.setRequestHeader('content-type', 'application/octet-stream');
+    x.setRequestHeader('x-memois-meta', encodeURIComponent(JSON.stringify(meta(r))));
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    x.onload = () => {
+      let b = {};
+      try { b = JSON.parse(x.responseText); } catch { /* not JSON */ }
+      if (x.status >= 200 && x.status < 300) ok(b); else fail(failure(x.status, b));
+    };
+    x.onerror = x.onabort = () => fail(new TypeError('Upload failed'));
+    x.send(blob);
   }),
+  savePrefs: (prefs) => j('me/prefs', body('PUT', prefs)),
   rename: (id, name) => j('recordings/' + id, body('PATCH', { name })),
   remove: (id) => j('recordings/' + id, { method: 'DELETE' }),
   transcribe: (id) => j(`recordings/${id}/transcribe`, { method: 'POST' }),
