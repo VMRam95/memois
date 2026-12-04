@@ -556,9 +556,11 @@ await drainInbox();
 setInterval(() => drainInbox().catch((err) => console.error('inbox', err)), 2000).unref();
 if (!CORTEX_TOKEN) console.warn('CORTEX_RUNNER_TOKEN is not set: AI notes are off.');
 
-// Resume work that was in flight when the server stopped.
+// Resume work that was in flight when the server stopped. An 'uploaded' recording with audio was never
+// transcribed (1.x left uploads for the Transcribe button; since 2.0 every upload is transcribed straight away).
 for (const r of await allRecordings()) {
-  if (r.status === 'processing') transcribe(r.id);
+  if (r.status === 'uploaded' && r.bytes) await update(r.id, () => ({ status: 'processing', processingAt: Date.now(), error: null }));
+  if (r.status === 'processing' || (r.status === 'uploaded' && r.bytes)) transcribe(r.id);
   else if (r.status === 'done' && r.notesStatus === 'processing') makeNotes(r.id, 'final');
   else if (r.status === 'live') liveIds.add(r.id);
 }

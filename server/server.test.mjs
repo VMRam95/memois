@@ -3,7 +3,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -243,4 +243,24 @@ test('owner rights and paths', async () => {
   await until(async () => (await json(`/recordings/${ID}`, 'tok-ana')).notesStatus === 'done', 'notes again');
   assert.equal((await call(`/recordings/${ID}`, 'tok-ana', { method: 'DELETE' })).status, 200);
   assert.equal((await json('/recordings', 'tok-ana')).length, 0);
+});
+
+test('an upload left in "uploaded" (Notes 1.x) is transcribed when the server starts', async () => {
+  // Its own server and data, last, so the shared stubs' counters stay as the other tests expect.
+  const dir = await mkdtemp(join(tmpdir(), 'notes-legacy-'));
+  const LEGACY = '5e1ec7ed-0000-4000-8000-0000000000aa';
+  await mkdir(join(dir, 'recordings'), { recursive: true });
+  await mkdir(join(dir, 'audio'), { recursive: true });
+  await writeFile(join(dir, 'audio', LEGACY), Buffer.alloc(2048));
+  await writeFile(join(dir, 'recordings', LEGACY + '.json'), JSON.stringify({ id: LEGACY, owner: USERS['tok-bob'], status: 'uploaded', transcript: null, error: null, name: 'Legacy upload', createdAt: 1, durationMs: 1000, mimeType: 'audio/webm', source: 'mic', bytes: 2048 }));
+  const p2 = port + 1;
+  const api2 = spawn(process.execPath, [SERVER], { env: { ...ENV, PORT: p2, DATA_DIR: dir }, stdio: 'inherit' });
+  try {
+    const get = () => fetch(`http://127.0.0.1:${p2}/api/recordings/${LEGACY}`, { headers: { cookie: 'tmfint_access_token=tok-bob' } }).then((r) => r.json()).catch(() => ({}));
+    const r = await until(async () => { const v = await get(); return v.status === 'done' && v; }, 'the legacy transcript');
+    assert.ok(r.processingAt > 0 && r.transcript.text, 'went through processing to a transcript');
+  } finally {
+    api2.kill();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
