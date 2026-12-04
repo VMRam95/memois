@@ -1,14 +1,117 @@
 [
   {
+    "version": "2.0.0",
+    "date": "2026-12-04",
+    "title": "Memois is now Notes, with live meetings and AI notes",
+    "items": [
+      {
+        "title": "New name and look",
+        "text": "Notes, with its own TMF icon, a red record orb that reacts to your voice, our own audio player and a new menu, notification bell and What's new panel. Powered by Memois."
+      },
+      {
+        "title": "Live minutes",
+        "text": "Whoever is recording, everyone can open the meeting's live minutes from “Live now”: the transcript as it is spoken, who talks and how much, and Cortex's summary, key points, decisions and tasks, side by side on a computer and one tap apart on a phone."
+      },
+      {
+        "title": "Summary, key points, decisions and tasks",
+        "text": "Cortex, the same engine as Matrix, writes the notes every minute while you record and again from the final transcript. Tap a decision or task to hear the moment it was said."
+      },
+      {
+        "title": "Device sound and ElevenLabs only",
+        "text": "On a computer, record your microphone plus the sound of a call. Every recording is transcribed automatically with ElevenLabs Scribe v3."
+      },
+      {
+        "title": "Search everywhere",
+        "text": "Search all recordings, inside each person's group, or inside one recording's notes and transcript."
+      },
+      {
+        "title": "Recording details",
+        "text": "Size, format, duration, speakers, language, source and models of each recording."
+      },
+      {
+        "title": "Agents",
+        "text": "Create a read-only token so an agent can follow meetings live through the API."
+      }
+    ]
+  },
+  {
+    "version": "1.2.0",
+    "date": "2026-12-04",
+    "title": "The TMF look, and ElevenLabs",
+    "items": [
+      {
+        "title": "New look",
+        "text": "Memois now uses the same design as Matrix: its colors, type and panels, with a floating tab bar on phones and a sidebar on computers."
+      },
+      {
+        "title": "Transcribe with ElevenLabs",
+        "text": "In Settings, choose AssemblyAI or ElevenLabs Scribe for your transcripts. Both use the TMF team account."
+      }
+    ]
+  },
+  {
+    "version": "1.1.1",
+    "date": "2026-12-04",
+    "title": "Fixes",
+    "items": [
+      {
+        "title": "Your recordings stay yours",
+        "text": "If you opened Memois without a connection, your own recordings could show up as someone else's once back online. Fixed."
+      }
+    ]
+  },
+  {
+    "version": "1.1.0",
+    "date": "2026-12-04",
+    "title": "Memois for the whole TMF team",
+    "items": [
+      {
+        "title": "Sign in with TMF",
+        "text": "Memois now lives on the TMF internal server and opens with your TMF account."
+      },
+      {
+        "title": "One team transcription account",
+        "text": "Transcripts use the TMF AssemblyAI account, so there is no key to add. The server finishes them even if you close Memois."
+      },
+      {
+        "title": "Team recordings",
+        "text": "Every recording uploads to the TMF server. Everyone at TMF sees them, grouped by the person who recorded them. Only that person can rename or delete them."
+      },
+      {
+        "title": "Record your computer's sound",
+        "text": "On a computer, choose Microphone + computer sound to capture calls in Meet, Teams or Zoom along with your voice."
+      },
+      {
+        "title": "Share audio and transcript together",
+        "text": "Share now sends the audio file and the transcript in one go."
+      }
+    ]
+  },
+  {
     "version": "1.0.0",
     "date": "2026-12-04",
     "title": "Memois on your phone",
     "items": [
-      { "title": "Install it like an app", "text": "Add Memois to your Home Screen from Safari or Chrome. It opens full screen and works without a connection." },
-      { "title": "Record meetings with your phone", "text": "Your phone's microphone records the meeting. Audio is saved every second, so a crash or a closed tab never loses more than the last moment." },
-      { "title": "Transcripts with speakers", "text": "Transcribe with AssemblyAI Universal-3.5 Pro or Universal-2 and see who said what, just like on the Mac." },
-      { "title": "Notifications", "text": "Get notified when a transcript is ready, even if you switched to another app." },
-      { "title": "Guides and a quick tour", "text": "Short guides in Help, and a tour you can replay any time." }
+      {
+        "title": "Install it like an app",
+        "text": "Add Memois to your Home Screen from Safari or Chrome. It opens full screen and works without a connection."
+      },
+      {
+        "title": "Record meetings with your phone",
+        "text": "Your phone's microphone records the meeting. Audio is saved every second, so a crash or a closed tab never loses more than the last moment."
+      },
+      {
+        "title": "Transcripts with speakers",
+        "text": "Transcribe with AssemblyAI Universal-3.5 Pro or Universal-2 and see who said what, just like on the Mac."
+      },
+      {
+        "title": "Notifications",
+        "text": "Get notified when a transcript is ready, even if you switched to another app."
+      },
+      {
+        "title": "Guides and a quick tour",
+        "text": "Short guides in Help, and a tour you can replay any time."
+      }
     ]
   }
 ]
