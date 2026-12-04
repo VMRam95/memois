@@ -74,7 +74,7 @@ network), `NOTES_MODEL`/`NOTES_EFFORT`, `LIVE_NOTES_MODEL`/`LIVE_NOTES_EFFORT`, 
 | API container | `~/apps/memois-deploy/docker-compose.yml` (`node:24-alpine`, no build, `127.0.0.1:3019`) |
 | Secrets | `~/apps/memois-deploy/.env` (600); recreate the container after editing it |
 | Data | `~/apps/memois-deploy/data` (owner 1000, 700). Backed up daily, see below |
-| Backup and cleanup | `ops/notes_maintenance.py` → `~/.local/lib/notes-maintenance/`, run by `/etc/cron.d/notes-maintenance` (03:10, as `tmf`) |
+| Backup and cleanup | `ops/notes_maintenance.py` → `~/.local/lib/notes-maintenance/`, run by `/etc/cron.d/notes-maintenance` (03:10 as `tmf`; backup age for Grafana every 5 min as root) |
 | Caddy | `/etc/caddy/sites/memois-internal.caddy`, one block for `notes.internal` and `memois.internal`: `api/*` → 3019, public `sw.js`/manifest/icons, rest behind login (redirect back to `{host}`) |
 
 Before restarting the API, warn the team: a live recording keeps its local copy and uploads after the
@@ -92,7 +92,12 @@ restart, but the live view drops for a moment. Releasing a web change: bump `VER
 - **Cleanup:** interrupted uploads (`audio/*.part`) and temp files (`*.tmp`) older than a day, release notices left
   in `inbox/` for more than 7 days. Recordings and audio are never deleted; audio without a recording is only listed.
 - **Status:** `~/backups/notes/last.json` (`ok`, snapshot, recordings, cleaned, `orphanAudio`, `error`) and one JSON
-  line per run in `~/backups/notes/maintenance.log`. Nothing alerts on a failure yet: check `last.json`.
+  line per run in `~/backups/notes/maintenance.log`.
+- **Alerts (Telegram, TMF-ALERTING group, through Grafana on `tmf-internal`, group `internal-tools` in `tmf-monitor`):**
+  `[INTERNAL] Notes backup stale` when the newest snapshot is older than 26 h or its metric disappears, and
+  `[INTERNAL] Notes API caida` when `memois-api-internal` is gone for 2 minutes. Every 5 minutes root runs
+  `notes_maintenance.py --metrics` to write `tmf_notes_backup_newest_snapshot_timestamp_seconds` into the node-exporter
+  textfile volume (`/var/lib/docker/volumes/tmf-monitor_container-meta-data/_data/notes_backup.prom`).
 - **Restore:** warn the team, `docker stop memois-api-internal`, move the current `data` aside, then
   `rsync -a ~/backups/notes/snapshots/<snapshot>/data/ ~/apps/memois-deploy/data/` (and `env` → `.env` if needed),
   `docker start memois-api-internal`, and check the list in the app.

@@ -66,6 +66,14 @@ class Run(unittest.TestCase):
         for rel in ('audio/c.part', 'audio/a', 'audio/orphan', 'recordings/a.json'):
             self.assertTrue((self.data / rel).exists(), rel)
         self.assertEqual(len((nm.DEST / 'maintenance.log').read_text().splitlines()), 2)
+        prom = self.tmp / 'notes_backup.prom'
+        nm.metrics(prom)
+        value = int(prom.read_text().split('tmf_notes_backup_newest_snapshot_timestamp_seconds ')[-1])
+        self.assertLess(abs(time.time() - value), 60)
+        (snaps / '20261206-0310.part').mkdir()  # a half-done run never counts
+        os.utime(snaps / '20261206-0310.part', (value + 3600, value + 3600))
+        nm.metrics(prom)
+        self.assertEqual(int(prom.read_text().split('_seconds ')[-1]), value)
 
     def test_failure_is_recorded(self):
         nm.DATA = self.tmp / 'missing'

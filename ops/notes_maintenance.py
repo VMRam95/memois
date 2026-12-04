@@ -112,5 +112,20 @@ def main(now=None):
     return 0 if status['ok'] else 1
 
 
+def metrics(out):
+    """Textfile for node-exporter: the Grafana rule "[INTERNAL] Notes backup stale" alerts when it ages past 26 h."""
+    snaps = [p for p in (DEST / 'snapshots').glob('*') if p.is_dir() and not p.name.endswith('.part')]
+    lines = ['# HELP tmf_notes_backup_newest_snapshot_timestamp_seconds Unix time of the newest verified Notes snapshot.',
+             '# TYPE tmf_notes_backup_newest_snapshot_timestamp_seconds gauge']
+    if snaps:
+        lines.append(f'tmf_notes_backup_newest_snapshot_timestamp_seconds {int(max(p.stat().st_mtime for p in snaps))}')
+    tmp = Path(f'{out}.tmp')
+    tmp.write_text('\n'.join(lines) + '\n')
+    os.chmod(tmp, 0o644)
+    tmp.rename(out)
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--metrics']:
+        sys.exit(metrics(Path(sys.argv[2])))
     sys.exit(main())
