@@ -242,7 +242,8 @@ await check('live: the phone records and shows the transcript as it is spoken', 
   await page.locator('#live-state', { hasText: 'Live' }).waitFor({ timeout: 10000 });
   await page.locator('#live-text', { hasText: 'Buenos días, equipo.' }).waitFor({ timeout: 15000 });
   await page.locator('#live-text', { hasText: 'Hoy revisamos el lanzamiento de Notes.' }).waitFor({ timeout: 15000 });
-  assert.ok(await page.locator('#rec-orb').evaluate((c) => c.width > 0));
+  await page.waitForTimeout(300);
+  assert.ok(await page.locator('#rec-orb').evaluate((c) => c.width > 0 && Math.abs(c.width / c.height - c.clientWidth / c.clientHeight) < 0.02), 'the orb is drawn round and whole, not stretched');
   await shot(page, '07-recording-live-mobile');
 });
 

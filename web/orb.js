@@ -16,7 +16,8 @@ export function orb(canvas, { level = () => 0, dots = 420 } = {}) {
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) { raf = requestAnimationFrame(frame); return; }
-    if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    // Both sides: the recorder lays itself out after the first frame, and a stale height stretches and cuts the orb.
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     lv += (Math.min(1, level()) - lv) * 0.18;

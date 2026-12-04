@@ -1,6 +1,6 @@
 // App-shell service worker. Bump VERSION on every web release: the page then offers "Update".
 // Only the public, versioned shell is cached. The team API (api/) always goes to the network.
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const CACHE = 'notes-' + VERSION;
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'db.js', 'api.js', 'orb.js', 'player.js', 'live.js', 'pcm-worklet.js', 'changelog.json', 'manifest.webmanifest',

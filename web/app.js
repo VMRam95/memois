@@ -6,7 +6,7 @@ import { startLive } from './live.js';
 import { living } from './living.js';
 import { t, tn, tErr, lang, locale, setLang, translateStatic } from './i18n.js';
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');

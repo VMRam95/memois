@@ -1,5 +1,27 @@
 [
   {
+    "version": "2.1.1",
+    "date": "2026-12-05",
+    "es": {
+      "title": "El orbe del grabador, entero",
+      "items": [
+        {
+          "title": "Orbe redondo en el ordenador",
+          "text": "Al grabar en el ordenador, el orbe rojo salía estirado y cortado por abajo. Ahora se ve redondo y entero."
+        }
+      ]
+    },
+    "en": {
+      "title": "The whole recorder orb",
+      "items": [
+        {
+          "title": "A round orb on computers",
+          "text": "When recording on a computer, the red orb was stretched and cut off at the bottom. It now shows round and whole."
+        }
+      ]
+    }
+  },
+  {
     "version": "2.1.0",
     "date": "2026-12-05",
     "es": {
