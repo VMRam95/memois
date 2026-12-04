@@ -32,3 +32,6 @@ AGENTS.md
 
 # Logs
 *.log
+
+# Local evidence (screenshots, logs)
+artifacts/

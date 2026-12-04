@@ -49,6 +49,12 @@
 3. Press `⌥⇧R` to start recording, press again to stop
 4. Click **Transcribe** on any recording
 
+## Memois on your phone (web app)
+
+`web/` holds an installable web app to record and transcribe meetings from a phone, with the same
+AssemblyAI models. Serve the folder over HTTPS and add it to the Home Screen. See
+[docs/MOBILE-PWA.md](docs/MOBILE-PWA.md).
+
 ## Build from Source
 
 Requires Xcode 16+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen).

@@ -1,0 +1,14 @@
+[
+  {
+    "version": "1.0.0",
+    "date": "2026-12-04",
+    "title": "Memois on your phone",
+    "items": [
+      { "title": "Install it like an app", "text": "Add Memois to your Home Screen from Safari or Chrome. It opens full screen and works without a connection." },
+      { "title": "Record meetings with your phone", "text": "Your phone's microphone records the meeting. Audio is saved every second, so a crash or a closed tab never loses more than the last moment." },
+      { "title": "Transcripts with speakers", "text": "Transcribe with AssemblyAI Universal-3.5 Pro or Universal-2 and see who said what, just like on the Mac." },
+      { "title": "Notifications", "text": "Get notified when a transcript is ready, even if you switched to another app." },
+      { "title": "Guides and a quick tour", "text": "Short guides in Help, and a tour you can replay any time." }
+    ]
+  }
+]
