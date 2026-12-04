@@ -1,8 +1,9 @@
-// Memois team server (server/server.mjs). It holds the shared AssemblyAI key and everyone's
-// recordings, behind the TMF login. Mirrors Sources/App/Models/TranscriptionModel.swift.
+// Memois team server (server/server.mjs). It holds the shared AssemblyAI and ElevenLabs keys
+// and everyone's recordings, behind the TMF login. GET api/me says which models are set up.
 export const MODELS = {
-  'universal-3-5-pro': { label: 'Universal-3.5 Pro (Best)' },
-  'universal-2': { label: 'Universal-2 (Cheaper, 99 languages)' },
+  'universal-3-5-pro': { provider: 'AssemblyAI', label: 'Universal-3.5 Pro (Best)' },
+  'universal-2': { provider: 'AssemblyAI', label: 'Universal-2 (Cheaper, 99 languages)' },
+  'scribe_v3': { provider: 'ElevenLabs', label: 'Scribe v3' },
 };
 export const DEFAULT_MODEL = 'universal-3-5-pro';
 

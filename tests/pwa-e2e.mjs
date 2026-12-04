@@ -5,7 +5,7 @@
 //   npm i --no-save playwright && node tests/pwa-e2e.mjs
 //
 // Optional env: SPEECH_WAV (audio fed to the fake mic), AAI_KEY (real AssemblyAI call from the server;
-// otherwise a stub), CHROME_PATH (Chromium executable), OUT (screenshot folder, default artifacts/mobile-pwa).
+// otherwise a stub; ElevenLabs is always a stub), CHROME_PATH (Chromium executable), OUT (screenshot folder, default artifacts/mobile-pwa).
 import { chromium } from 'playwright';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { createServer, request } from 'node:http';
@@ -44,10 +44,17 @@ const aai = await listen(async (req, res) => {
     utterances: [{ speaker: 'A', text: "Good morning everyone. Let's review the launch plan.", start: 0 }, { speaker: 'B', text: 'Sounds good. Notifications are ready.', start: 4200 }],
   });
 });
+// ElevenLabs stub: Scribe answers in one go with words tagged by speaker.
+const xi = await listen(async (req, res) => {
+  for await (const _ of req); // drain the upload
+  const w = (text, start, speaker_id, type = 'word') => ({ text, start, end: start + 0.4, type, speaker_id });
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ text: 'Buenas tardes. Empezamos con la demo.', words: [w('Buenas', 0, 'speaker_0'), w(' ', 0.4, 'speaker_0', 'spacing'), w('tardes.', 0.5, 'speaker_0'), w('Empezamos con la demo.', 2.1, 'speaker_1')] }));
+});
 const data = mkdtempSync(join(tmpdir(), 'memois-e2e-'));
 const apiPort = 32000 + Math.floor(Math.random() * 1000);
 const api = spawn(process.execPath, [fileURLToPath(new URL('../server/server.mjs', import.meta.url))], {
-  env: { ...process.env, PORT: String(apiPort), DATA_DIR: data, SUPABASE_URL: `http://127.0.0.1:${login.address().port}`, SUPABASE_ANON_KEY: 'anon', ASSEMBLYAI_API_KEY: KEY ?? 'mock', POLL_MS: '1000', ...(KEY ? {} : { ASSEMBLYAI_BASE: `http://127.0.0.1:${aai.address().port}` }) },
+  env: { ...process.env, PORT: String(apiPort), DATA_DIR: data, SUPABASE_URL: `http://127.0.0.1:${login.address().port}`, SUPABASE_ANON_KEY: 'anon', ASSEMBLYAI_API_KEY: KEY ?? 'mock', POLL_MS: '1000', ELEVENLABS_API_KEY: 'mock', ELEVENLABS_BASE: `http://127.0.0.1:${xi.address().port}/v1`, ...(KEY ? {} : { ASSEMBLYAI_BASE: `http://127.0.0.1:${aai.address().port}` }) },
   stdio: 'inherit',
 });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
@@ -70,7 +77,10 @@ const check = async (name, fn) => {
   try { await fn(); results.push({ name, ok: true }); console.log('ok  ', name); }
   catch (e) { results.push({ name, ok: false, error: e.message }); console.log('FAIL', name, '-', e.message); }
 };
-const shot = (page, name) => page.screenshot({ path: `${OUT}/${name}.png` });
+const shot = async (page, name) => {
+  await page.locator('#view[data-enter]').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {}); // let the entry motion end
+  return page.screenshot({ path: `${OUT}/${name}.png`, animations: 'disabled' });
+};
 const noOverflow = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow');
 
 // ---------- phone (Android Chrome profile) ----------
@@ -129,6 +139,7 @@ await check('settings: TMF account, no API key, notifications on, storage', asyn
   await page.click('[data-tab=settings]');
   await page.getByText('Signed in to TMF as victor.ramirez@themindfactory.es').waitFor();
   assert.equal(await page.locator('#key').count(), 0);
+  assert.deepEqual(await page.locator('#model optgroup').evaluateAll((g) => g.map((x) => x.label)), ['AssemblyAI', 'ElevenLabs']);
   await page.getByRole('button', { name: 'Turn on' }).click();
   await page.getByText('Notifications are on.').waitFor();
   await page.getByText(/Using .* MB/).waitFor();
@@ -215,6 +226,18 @@ await check('a failed transcription shows a recoverable error', async () => {
   assert.match(await page.locator('.detail .meta').innerText(), /^You ·/);
   assert.equal(await page.getByRole('button', { name: 'Delete' }).count(), 1);
   await shot(page, '13-error-mobile');
+});
+
+await check('the same recording transcribes with ElevenLabs', async () => {
+  if (KEY) return;
+  await page.click('[data-tab=settings]');
+  await page.selectOption('#model', 'scribe_v3');
+  await page.click('[data-tab=home]');
+  await page.locator('.item').first().click();
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('Empezamos con la demo.').waitFor({ timeout: 20000 });
+  await page.getByText('Buenas tardes.').waitFor();
+  await shot(page, '13b-elevenlabs-mobile');
   await page.click('[data-tab=settings]');
   await page.selectOption('#model', 'universal-3-5-pro');
 });
@@ -298,7 +321,7 @@ await check('desktop: side rail, source choice and list/detail split', async () 
 await check('no console errors', async () => assert.deepEqual(errors.filter((e) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch/.test(e)), []));
 
 await browser.close();
-api.kill(); web.close(); login.close(); aai.close();
+api.kill(); web.close(); login.close(); aai.close(); xi.close();
 rmSync(data, { recursive: true, force: true });
 writeFileSync(`${OUT}/results.json`, JSON.stringify({ base: BASE, realAssemblyAI: !!KEY, results, errors }, null, 2));
 const failed = results.filter((r) => !r.ok).length;

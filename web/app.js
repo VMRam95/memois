@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { MODELS, DEFAULT_MODEL, api } from './api.js';
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');
@@ -14,7 +14,7 @@ const store = {
 };
 
 // recordings = this device's outbox (IndexedDB, not uploaded yet) + the team's recordings on the server.
-const state = { recordings: [], server: [], me: null, full: {}, q: '', changelog: [], installPrompt: null, waiting: null, listScroll: 0, page: null };
+const state = { recordings: [], server: [], me: null, models: null, defaultModel: DEFAULT_MODEL, full: {}, q: '', changelog: [], installPrompt: null, waiting: null, listScroll: 0, page: null };
 const polling = new Set();
 const uploading = new Set();
 const audioCache = new Map(); // id -> Blob downloaded from the server
@@ -60,7 +60,8 @@ function parseRoute() {
 async function load({ remote = true } = {}) {
   if (remote && navigator.onLine) {
     try {
-      state.me ??= (await api.me()).email; // opened offline: learn who we are once back online
+      // Opened offline: learn who we are, and which transcription services the server has, once back online.
+      if (!state.me) ({ email: state.me, models: state.models, defaultModel: state.defaultModel } = await api.me());
       state.server = await api.list();
     } catch { /* offline or server down: keep the last list */ }
   }
@@ -243,16 +244,28 @@ function installSettings() {
   return '<p>Use your browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>';
 }
 
+// The saved choice if the server still offers it, else the server's default.
+function chosenModel() {
+  const m = store.get('model', state.defaultModel);
+  return !state.models || state.models.includes(m) ? m : state.defaultModel;
+}
+
+function modelOptions() {
+  const model = chosenModel();
+  const ids = Object.keys(MODELS).filter((id) => !state.models || state.models.includes(id));
+  return [...new Set(ids.map((id) => MODELS[id].provider))].map((p) => `<optgroup label="${p}">${ids.filter((id) => MODELS[id].provider === p)
+    .map((id) => `<option value="${id}"${id === model ? ' selected' : ''}>${MODELS[id].label}</option>`).join('')}</optgroup>`).join('');
+}
+
 function viewSettings() {
-  const model = store.get('model', DEFAULT_MODEL);
   return `<div class="page">
     <header class="page-head"><h1>Settings</h1></header>
     <section class="card" aria-labelledby="h-ac"><h2 id="h-ac">Account</h2>
       <p>${state.me ? `Signed in to TMF as <strong>${esc(state.me)}</strong>.` : 'Checking your TMF session…'}</p></section>
     <section class="card" aria-labelledby="h-tx"><h2 id="h-tx">Transcription</h2>
-      <p class="hint">Memois uses the TMF team AssemblyAI account. There is no key to add.</p>
+      <p class="hint">Memois uses the TMF team accounts for AssemblyAI and ElevenLabs. There is no key to add.</p>
       <label class="label" for="model">Model</label>
-      <select id="model">${Object.entries(MODELS).map(([id, m]) => `<option value="${id}"${id === model ? ' selected' : ''}>${m.label}</option>`).join('')}</select>
+      <select id="model">${modelOptions()}</select>
       <label class="check"><input type="checkbox" id="speakers"${store.get('speakerLabels', true) ? ' checked' : ''}> Identify speakers</label>
     </section>
     <section class="card" aria-labelledby="h-nt"><h2 id="h-nt">Notifications</h2>${notifySettings()}</section>
@@ -273,7 +286,7 @@ const GUIDES = [
     <li>Keep Memois open. The screen stays on while you record. On iPhone, locking the phone or switching apps can pause the microphone.</li>
     <li>Tap <strong>Stop and save</strong>. Audio is saved every second, so a crash only loses the last moment. Then it uploads to the TMF server.</li></ol>
     <p>If Memois hears nothing for a while, it warns you on the recording screen.</p>`],
-  ['Transcribe and share', `<ol class="steps"><li>Open a recording and tap <strong>Transcribe</strong>. It uses the TMF team AssemblyAI account.</li>
+  ['Transcribe and share', `<ol class="steps"><li>Open a recording and tap <strong>Transcribe</strong>. It uses the TMF team account of the service chosen in <strong>Settings</strong>: AssemblyAI or ElevenLabs.</li>
     <li>You can close Memois. The server finishes the transcript, with who said what.</li>
     <li><strong>Share audio and transcript</strong> sends the audio file and the text together. <strong>Save audio</strong> keeps just the file.</li></ol>
     <p>Universal-3.5 Pro is the most accurate. Universal-2 is cheaper and covers 99 languages.</p>`],
@@ -283,7 +296,7 @@ const GUIDES = [
     <p><strong>Computer:</strong> in Chrome or Edge, use the install icon in the address bar.</p>`],
   ['Notifications', `<p>Turn them on in <a href="#/settings">Settings</a>. On iPhone they need iOS 16.4 or later and Memois installed on the Home Screen.</p>
     <p>Memois checks transcripts while it is open or recently in the background. If your phone suspends it, you will see the result the next time you open it.</p>`],
-  ['Your data and privacy', `<p>Recordings and transcripts are stored on the TMF internal server, behind the TMF login, and every TMF member can see them. Audio is sent to AssemblyAI only when someone taps <strong>Transcribe</strong>.</p>
+  ['Your data and privacy', `<p>Recordings and transcripts are stored on the TMF internal server, behind the TMF login, and every TMF member can see them. Audio is sent to AssemblyAI or ElevenLabs only when someone taps <strong>Transcribe</strong>.</p>
     <p>Nothing is synced with Memois for Mac yet.</p>`],
   ['Working offline', `<p>Without a connection you can still record: the recording waits on this device and uploads by itself when you are back online. The team list and transcripts need a connection.</p>`],
 ];
@@ -385,6 +398,11 @@ function onNav() {
   const { page } = parseRoute();
   if (prev === '') state.listScroll = scrollY;
   state.page = page;
+  // Entry motion only when the screen changes, not on every refresh (styles.css: #view[data-enter]).
+  const view = $('#view');
+  view.dataset.enter = '';
+  clearTimeout(onNav.enter);
+  onNav.enter = setTimeout(() => delete view.dataset.enter, 900);
   draw();
   if (page === '') load().then(refresh); // back on the list: show what teammates recorded meanwhile
   if (!$('#tour').hidden) return;
@@ -578,11 +596,11 @@ async function discardRecording() {
 
 // ---------- transcription ----------
 
-// The server uploads to AssemblyAI with the team key and keeps going if Memois closes; the app only watches.
+// The server sends the audio to AssemblyAI or ElevenLabs with the team key and keeps going if Memois closes; the app only watches.
 async function transcribe(id) {
   if (!navigator.onLine) return toast('You are offline. Transcribe when you are back online.');
   try {
-    await merge(await api.transcribe(id, store.get('model', DEFAULT_MODEL), store.get('speakerLabels', true)));
+    await merge(await api.transcribe(id, chosenModel(), store.get('speakerLabels', true)));
     poll(id);
   } catch (err) {
     toast(err.api ? err.message : 'Could not reach the TMF server. Check your connection and try again.');
@@ -795,6 +813,15 @@ const actions = {
     state.waiting?.postMessage('skipWaiting');
   },
 };
+
+// Matrix panels light up under a mouse or trackpad pointer (styles.css reads --mx/--my).
+document.addEventListener('pointermove', (e) => {
+  const el = e.pointerType === 'mouse' && e.target.closest?.('.card, .item');
+  if (!el) return;
+  const box = el.getBoundingClientRect();
+  el.style.setProperty('--mx', `${e.clientX - box.left}px`);
+  el.style.setProperty('--my', `${e.clientY - box.top}px`);
+}, { passive: true });
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');

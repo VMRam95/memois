@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.2.0",
+    "date": "2026-12-04",
+    "title": "The TMF look, and ElevenLabs",
+    "items": [
+      { "title": "New look", "text": "Memois now uses the same design as Matrix: its colors, type and panels, with a floating tab bar on phones and a sidebar on computers." },
+      { "title": "Transcribe with ElevenLabs", "text": "In Settings, choose AssemblyAI or ElevenLabs Scribe for your transcripts. Both use the TMF team account." }
+    ]
+  },
+  {
     "version": "1.1.1",
     "date": "2026-12-04",
     "title": "Fixes",

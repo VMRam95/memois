@@ -1,10 +1,11 @@
 // App-shell service worker. Bump VERSION on every web release: the page then offers "Update".
 // Only the public, versioned shell is cached. The team API (api/) always goes to the network.
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const CACHE = 'memois-' + VERSION;
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'db.js', 'api.js', 'changelog.json', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
+  'fonts/dm-sans-latin.woff2', 'fonts/ibm-plex-mono-400-latin.woff2', 'fonts/ibm-plex-mono-500-latin.woff2',
 ];
 
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))));
