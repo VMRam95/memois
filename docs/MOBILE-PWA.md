@@ -2,8 +2,8 @@
 
 Status (2026-12-04): version 2.0.0 (branch `feat/pwa-team-sync`, PR #1) deployed at
 https://notes.internal.themindfactory.es; https://memois.internal.themindfactory.es serves the same app and moves
-devices to the new host once their recordings upload. Backup of 1.2.0: `~/backups/memois-pre-2.0-20261204-2208` on
-`tmf-internal`. Tested end to end in headless Chromium (phone 390×844, desktop 1440×900) with stubbed TMF login,
+devices to the new host once their recordings upload. Daily backup and cleanup since 2026-12-04 (see below); one-off
+copy of 1.2.0: `~/backups/memois-pre-2.0-20261204-2208` on `tmf-internal`. Tested end to end in headless Chromium (phone 390×844, desktop 1440×900) with stubbed TMF login,
 ElevenLabs and Cortex: `node tests/pwa-e2e.mjs` (needs `npm i --no-save playwright`) and
 `node --test server/server.test.mjs`. On the box, checked for real: ElevenLabs realtime session with a single-use
 token, Cortex turns with both note models, SSE through Caddy, read-only agent tokens, login and logout. Not yet tested
@@ -32,7 +32,7 @@ live, and agents can read it with a personal read-only token.
   with the mic. While recording, the browser streams to Scribe v3 Realtime with a single-use token
   (`POST api/live/token`) and posts segments to `api/recordings/<id>/live`. "Yo soy NOMBRE" names the speaker.
 - **Upload and transcript:** on stop the audio uploads (`PUT …/audio`); the server transcribes it with
-  ElevenLabs Scribe v3 (team key) and then asks Cortex (same runner as Matrix) for the notes. Offline, the
+  ElevenLabs Scribe v3 (TMF's own ElevenLabs key) and then asks Cortex (same runner as Matrix) for the notes. Offline, the
   recording waits in the outbox.
 - **Live:** teammates get a notice and follow it at `#/live/<id>` (live minutes: transcript, speakers,
   Cortex notes refreshed every `LIVE_NOTES_MS`) over SSE.
@@ -60,7 +60,7 @@ Data: `DATA_DIR/recordings/<id>.json`, `DATA_DIR/audio/<id>`, `notifications.jso
 
 ## Configuration
 
-Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ELEVENLABS_API_KEY`. Notes: `CORTEX_RUNNER_TOKEN`
+Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ELEVENLABS_API_KEY` (the key belongs to TMF's ElevenLabs account). Notes: `CORTEX_RUNNER_TOKEN`
 (`CORTEX_URL` defaults to `http://cortex-runner:3056`, so the container joins the `tmf-matrix_default`
 network), `NOTES_MODEL`/`NOTES_EFFORT`, `LIVE_NOTES_MODEL`/`LIVE_NOTES_EFFORT`, `LIVE_NOTES_MS`. Others:
 `APP_URL`, `AUTH_APP_URL`, `AUTH_COOKIE_NAME`, `AUTH_COOKIE_DOMAIN`, `DATA_DIR`, `PORT` (3019).
@@ -73,12 +73,30 @@ network), `NOTES_MODEL`/`NOTES_EFFORT`, `LIVE_NOTES_MODEL`/`LIVE_NOTES_EFFORT`, 
 | API code | `/srv/memois-api/server.mjs` ← `scp server/server.mjs`, then `docker restart memois-api-internal` |
 | API container | `~/apps/memois-deploy/docker-compose.yml` (`node:24-alpine`, no build, `127.0.0.1:3019`) |
 | Secrets | `~/apps/memois-deploy/.env` (600); recreate the container after editing it |
-| Data | `~/apps/memois-deploy/data` (owner 1000, 700). Back it up before deleting anything |
+| Data | `~/apps/memois-deploy/data` (owner 1000, 700). Backed up daily, see below |
+| Backup and cleanup | `ops/notes_maintenance.py` → `~/.local/lib/notes-maintenance/`, run by `/etc/cron.d/notes-maintenance` (03:10, as `tmf`) |
 | Caddy | `/etc/caddy/sites/memois-internal.caddy`, one block for `notes.internal` and `memois.internal`: `api/*` → 3019, public `sw.js`/manifest/icons, rest behind login (redirect back to `{host}`) |
 
 Before restarting the API, warn the team: a live recording keeps its local copy and uploads after the
 restart, but the live view drops for a moment. Releasing a web change: bump `VERSION` in `sw.js` and
 `app.js`, add an entry to `changelog.json`, list any new file in `SHELL` in `sw.js`.
+
+## Backup and cleanup
+
+`ops/notes_maintenance.py` (standard library plus rsync; test: `python3 -m unittest ops/test_notes_maintenance.py`):
+
+- **Snapshot:** every night copies the data folder and `.env` (600) to `~/backups/notes/snapshots/<YYYYmmdd-HHMM>/`
+  with `rsync --link-dest`, so audio that did not change is stored once. It only keeps a snapshot once every recording
+  on disk is in it with the same audio size; it skips the run if free space is under twice the data size.
+- **Retention:** the last 14 snapshots, plus the newest of each of the last 8 weeks and 12 months.
+- **Cleanup:** interrupted uploads (`audio/*.part`) and temp files (`*.tmp`) older than a day, release notices left
+  in `inbox/` for more than 7 days. Recordings and audio are never deleted; audio without a recording is only listed.
+- **Status:** `~/backups/notes/last.json` (`ok`, snapshot, recordings, cleaned, `orphanAudio`, `error`) and one JSON
+  line per run in `~/backups/notes/maintenance.log`. Nothing alerts on a failure yet: check `last.json`.
+- **Restore:** warn the team, `docker stop memois-api-internal`, move the current `data` aside, then
+  `rsync -a ~/backups/notes/snapshots/<snapshot>/data/ ~/apps/memois-deploy/data/` (and `env` → `.env` if needed),
+  `docker start memois-api-internal`, and check the list in the app.
+- The copies live on the same box. An off-box copy is still pending.
 
 ## Known limits
 
