@@ -5,7 +5,7 @@ import { createPlayer } from './player.js';
 import { startLive } from './live.js';
 import { living } from './living.js';
 
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');
@@ -1267,9 +1267,10 @@ function registerServiceWorker() {
 }
 
 // Notes used to live at memois.internal. Each address keeps its own device outbox, so the old one
-// moves to notes.internal only when nothing is waiting to upload there.
+// moves to notes.internal only when nothing is waiting to upload there. An installed app stays put: another
+// host is outside its scope, so the phone would show it with the browser's address bar.
 async function moveHost() {
-  if (!location.hostname.startsWith('memois.')) return;
+  if (!location.hostname.startsWith('memois.') || isStandalone()) return;
   if ((await db.all()).length) return toast('Notes now lives at notes.internal.themindfactory.es. This device moves there once its recordings upload.');
   location.replace(location.href.replace('//memois.', '//notes.'));
 }

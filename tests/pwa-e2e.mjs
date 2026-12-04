@@ -168,7 +168,8 @@ await check('empty state with the Notes brand and the orb', async () => {
 await check('service worker controls the page and caches the shell', async () => {
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 10000 }).catch(async () => { await page.reload(); });
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 10000 });
-  assert.match(await page.evaluate(async () => (await caches.keys()).join(',')), /notes-2\.0\.0/);
+  const version = readFileSync(join(WEB, 'sw.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
+  assert.ok((await page.evaluate(async () => caches.keys())).includes('notes-' + version));
 });
 
 await check('manifest is installable as Notes', async () => {
