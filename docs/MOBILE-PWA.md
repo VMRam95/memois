@@ -1,8 +1,8 @@
 # Memois web (team PWA)
 
-Status (2026-12-04): version 1.1.0 on branch `feat/pwa-team-sync` (on top of `feat/mobile-pwa`), deployed at
+Status (2026-12-04): version 1.2.0 on branch `feat/pwa-team-sync` (on top of `feat/mobile-pwa`), deployed at
 https://memois.internal.themindfactory.es behind the TMF login. Tested end to end in headless Chromium
-(phone 390×844 and desktop 1280×800) with a real AssemblyAI call and a stubbed TMF login. Not yet tested on a
+(phone 390×844 and desktop 1280×800) with stubbed TMF login, AssemblyAI and ElevenLabs; the server was also checked against the real ElevenLabs API. Not yet tested on a
 physical iPhone or Android device.
 
 ## What it is
@@ -12,7 +12,7 @@ transcripts are shared by the whole team, grouped by the person who recorded the
 
 | File | Role |
 |---|---|
-| `web/index.html`, `web/styles.css` | Shell, dark theme tokens from the Mac app, recorder and source dialogs |
+| `web/index.html`, `web/styles.css`, `web/fonts/` | Shell in the TMF Matrix look (tokens from `tmf-matrix` `src/app/tokens.css` and the `lab/matrix-kit` concept; DM Sans and IBM Plex Mono served locally, OFL), recorder and source dialogs |
 | `web/app.js` | Routing (`#/`, `#/r/<id>`, `#/news`, `#/help`, `#/settings`), recorder, upload outbox, team list, transcription, share, notifications, tour |
 | `web/api.js` | Client for the team server (`api/…`); on 401 it sends the user to the TMF login |
 | `web/db.js` | IndexedDB outbox: `recordings`, `audio`, `chunks` (1 s chunks while recording, sealed on stop) |
@@ -31,8 +31,10 @@ transcripts are shared by the whole team, grouped by the person who recorded the
   deleted only after the server has it; offline it waits as "Waiting to upload" and retries when back online.
 - **Team view:** everyone sees every recording, grouped by owner ("You" first). Only the owner renames or
   deletes; anyone can transcribe or share.
-- **Transcription:** the server uploads the audio to AssemblyAI with the team key (`ASSEMBLYAI_API_KEY`), polls
-  it and stores the transcript, so it finishes even if the app closes. In-flight jobs resume on restart.
+- **Transcription:** the user picks the model in Settings: AssemblyAI Universal (`ASSEMBLYAI_API_KEY`) or ElevenLabs
+  Scribe v3, falling back to v2 (`ELEVENLABS_API_KEY`). Only services with a key on the server are offered
+  (`GET api/me` lists them). The server sends the audio with the team key and stores the transcript, so it finishes
+  even if the app closes. In-flight jobs resume on restart.
 - **Share:** sends the audio file and a `.txt` with the transcript (plus the text) through the share sheet. Where
   files cannot be shared, it downloads both and copies the text.
 
@@ -40,7 +42,7 @@ transcripts are shared by the whole team, grouped by the person who recorded the
 
 | Method and path | Who | Does |
 |---|---|---|
-| `GET api/me` | any TMF user | `{ email }` |
+| `GET api/me` | any TMF user | `{ email, models, defaultModel }` |
 | `GET api/recordings` | any | all recordings, newest first, with `text` for search (no utterances) |
 | `GET api/recordings/<id>` | any | one recording with the full transcript |
 | `PUT api/recordings/<id>/audio` | owner | upload; metadata in `x-memois-meta` (URI-encoded JSON). Max 1 GB |
@@ -57,7 +59,7 @@ Data: `DATA_DIR/recordings/<id>.json` and `DATA_DIR/audio/<id>`.
 | Static files | `/srv/www/memois` ← `rsync -a --delete web/ tmf-internal:/srv/www/memois/` |
 | API code | `/srv/memois-api/server.mjs` ← `scp server/server.mjs` then `docker restart memois-api-internal` |
 | API container | `~/apps/memois-deploy/docker-compose.yml` (`node:24-alpine`, no build, `127.0.0.1:3019`) |
-| Secrets | `~/apps/memois-deploy/.env` (600): `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ASSEMBLYAI_API_KEY`, … |
+| Secrets | `~/apps/memois-deploy/.env` (600): `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`, … (recreate the container after editing it) |
 | Data | `~/apps/memois-deploy/data` (owner 1000, 700). Back it up before deleting anything |
 | Caddy | `/etc/caddy/sites/memois-internal.caddy`: `api/*` → 3019, public `sw.js`/manifest/icons, rest behind login with `header_up -Origin` |
 
