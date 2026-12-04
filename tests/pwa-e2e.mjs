@@ -374,7 +374,7 @@ await check('search: everywhere, with filters and inside a recording', async () 
   assert.match(await page.locator('.tabs-row').innerText(), /Transcript\s*1/);
   await shot(page, '17-search-detail-mobile');
   await page.fill('#dq', '');
-  await page.click('.back');
+  await page.click('#top-back');
   await page.fill('#q', 'despliego');
   await page.locator('.item-snip mark', { hasText: 'despliego' }).waitFor();
   await shot(page, '18-search-all-mobile');
@@ -392,6 +392,29 @@ await check('search: everywhere, with filters and inside a recording', async () 
   await shot(page, '19-search-filters-mobile');
   await page.getByRole('button', { name: 'Clear' }).click();
   assert.equal(await page.inputValue('#f-status'), '');
+});
+
+await check('back to the previous screen, and pull down to refresh', async () => {
+  assert.ok(await page.locator('#top-back').isHidden(), 'no back button on the home screen');
+  await page.click('#avatar');
+  await page.click('#user-menu a[href="#/settings"]');
+  await page.locator('#h-in').waitFor();
+  await page.click('#top-back');
+  await page.waitForFunction(() => ['', '#/'].includes(location.hash));
+  let calls = 0;
+  const count = (r) => { if (/\/api\/recordings$/.test(r.url())) calls++; };
+  page.on('request', count);
+  await page.evaluate(() => {
+    const at = (y) => [new Touch({ identifier: 1, target: document.body, clientX: 200, clientY: y })];
+    const fire = (type, y) => document.body.dispatchEvent(new TouchEvent(type, { touches: type === 'touchend' ? [] : at(y), changedTouches: at(y), bubbles: true }));
+    scrollTo(0, 0);
+    fire('touchstart', 100); fire('touchmove', 140); fire('touchmove', 220);
+    if (!document.querySelector('#ptr.is-ready')) throw new Error('no pull indicator');
+    fire('touchend', 220);
+  });
+  await page.waitForFunction(() => document.querySelector('#ptr').hidden);
+  page.off('request', count);
+  assert.ok(calls >= 1, 'pulling down asks the server again');
 });
 
 await check('offline: records into the outbox and uploads when back online', async () => {

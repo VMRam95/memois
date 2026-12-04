@@ -33,6 +33,7 @@
     </nav>
     <div class="main">
       <header class="topbar">
+        <button class="icon-btn top-back" id="top-back" type="button" data-action="back" aria-label="Back" hidden><span aria-hidden="true">‹</span></button>
         <a class="top-brand" href="#/"><img src="icons/mark-128.png" alt="" width="30" height="30"><strong>Notes</strong></a>
         <p class="crumbs"><span>TheMindFactory</span><span aria-hidden="true">/</span><span>Notes</span><span aria-hidden="true">/</span><strong id="crumb">Recordings</strong></p>
         <span class="top-space"></span>
@@ -42,6 +43,7 @@
         </button>
         <button class="avatar" id="avatar" type="button" popovertarget="user-menu" aria-label="Account menu"><span id="avatar-initials">··</span></button>
       </header>
+      <div class="ptr" id="ptr" aria-hidden="true" hidden><span class="spinner"></span></div>
       <main id="view" tabindex="-1"></main>
     </div>
   </div>

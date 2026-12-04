@@ -1,5 +1,43 @@
 [
   {
+    "version": "2.1.2",
+    "date": "2026-12-05",
+    "es": {
+      "title": "Volver atrás y refrescar deslizando",
+      "items": [
+        {
+          "title": "Volver a la pantalla anterior",
+          "text": "Arriba a la izquierda hay un botón para volver a la pantalla de la que vienes, también en la app instalada, que no tiene los botones del navegador."
+        },
+        {
+          "title": "Desliza hacia abajo para refrescar",
+          "text": "En el móvil, arrastra la pantalla hacia abajo desde arriba del todo para traer lo último del equipo."
+        },
+        {
+          "title": "Instalar en iPhone a pantalla completa",
+          "text": "Los pasos de Ajustes explican cómo instalar Notes en el iPhone con «Abrir como app web» activado, para usarla a pantalla completa y sin las barras de Safari."
+        }
+      ]
+    },
+    "en": {
+      "title": "Go back and pull to refresh",
+      "items": [
+        {
+          "title": "Back to the previous screen",
+          "text": "At the top left there is a button to go back to the screen you came from, also in the installed app, which has no browser buttons."
+        },
+        {
+          "title": "Pull down to refresh",
+          "text": "On a phone, drag the screen down from the very top to get the team's latest."
+        },
+        {
+          "title": "Install on iPhone, full screen",
+          "text": "The steps in Settings explain how to install Notes on an iPhone with “Open as Web App” on, so it runs full screen without the Safari bars."
+        }
+      ]
+    }
+  },
+  {
     "version": "2.1.1",
     "date": "2026-12-05",
     "es": {

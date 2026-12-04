@@ -20,7 +20,7 @@ function jsKeys() {
   return keys;
 }
 // Words that stay as they are in both languages.
-const SAME = new Set(['Notes', 'The Mind Factory', 'TheMindFactory', 'Memois', 'TMF', '/', '··', '0:00', '×', '−15', '+15', '1×', 'Cortex']);
+const SAME = new Set(['Notes', 'The Mind Factory', 'TheMindFactory', 'Memois', 'TMF', '/', '··', '0:00', '×', '−15', '+15', '1×', 'Cortex', '‹']);
 function htmlKeys() {
   const html = read('index.html').replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<script[\s\S]*?<\/script>/g, '');
   const keys = new Set();

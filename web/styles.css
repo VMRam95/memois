@@ -783,3 +783,9 @@ mark { background: color-mix(in srgb, var(--warn-fg) 30%, transparent); color: v
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .live { opacity: 1; }
 }
+
+/* ---------- back and pull to refresh (2.1.2) ---------- */
+.top-back { flex: none; margin-left: -6px; font-size: 1.75rem; line-height: 1; }
+.ptr { position: fixed; top: calc(var(--safe-t) + 64px); left: 50%; z-index: 40; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg); opacity: .55; transform: translate(-50%, calc(var(--pull, 0px) - 40px)); transition: opacity 150ms; pointer-events: none; }
+.ptr.is-ready, .ptr.is-busy { opacity: 1; }
+.ptr.is-busy { transform: translate(-50%, 16px); transition: transform 200ms var(--ease-out); }
