@@ -125,6 +125,9 @@ input[type=search], input[type=password], input[type=text], select, .title-input
 .item .chip { grid-column: 2; grid-row: 1 / span 2; }
 .empty { text-align: center; padding: 40px 16px; border: 1px dashed var(--line); border-radius: var(--radius); }
 .empty h2 { margin-bottom: 4px; }
+.group + .group { margin-top: 20px; }
+.group-title { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 4px 8px; display: flex; gap: 8px; }
+.title-static { font-size: clamp(1.1rem, 5vw, 1.4rem); font-weight: 700; padding: 6px 0; overflow-wrap: anywhere; }
 .empty-small { color: var(--muted); padding: 16px 4px; }
 .install-card { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
 .install-card p { margin: 4px 0 10px; }

@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.1.0",
+    "date": "2026-12-04",
+    "title": "Memois for the whole TMF team",
+    "items": [
+      { "title": "Sign in with TMF", "text": "Memois now lives on the TMF internal server and opens with your TMF account." },
+      { "title": "One team transcription account", "text": "Transcripts use the TMF AssemblyAI account, so there is no key to add. The server finishes them even if you close Memois." },
+      { "title": "Team recordings", "text": "Every recording uploads to the TMF server. Everyone at TMF sees them, grouped by the person who recorded them. Only that person can rename or delete them." },
+      { "title": "Record your computer's sound", "text": "On a computer, choose Microphone + computer sound to capture calls in Meet, Teams or Zoom along with your voice." },
+      { "title": "Share audio and transcript together", "text": "Share now sends the audio file and the transcript in one go." }
+    ]
+  },
+  {
     "version": "1.0.0",
     "date": "2026-12-04",
     "title": "Memois on your phone",

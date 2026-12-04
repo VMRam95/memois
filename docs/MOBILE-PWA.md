@@ -1,83 +1,75 @@
-# Memois web (mobile PWA)
+# Memois web (team PWA)
 
-Status (2026-12-04): first version on branch `feat/mobile-pwa`, folder `web/`. Tested in headless Chromium
-(phone 390 px with an Android profile, 320 px, 768 px and 1440 px) against a real AssemblyAI call. Not yet
-tested on a physical iPhone or Android device, and not deployed.
+Status (2026-12-04): version 1.1.0 on branch `feat/pwa-team-sync` (on top of `feat/mobile-pwa`), deployed at
+https://memois.internal.themindfactory.es behind the TMF login. Tested end to end in headless Chromium
+(phone 390×844 and desktop 1280×800) with a real AssemblyAI call and a stubbed TMF login. Not yet tested on a
+physical iPhone or Android device.
 
 ## What it is
 
-A static, installable web app for recording and transcribing meetings from a phone. It has no build step,
-no framework and no backend.
+An installable web app for TMF to record and transcribe meetings from a phone or a computer. Recordings and
+transcripts are shared by the whole team, grouped by the person who recorded them.
 
 | File | Role |
 |---|---|
-| `index.html`, `styles.css` | Shell, dark theme tokens from the Mac app |
-| `app.js` | Routing (`#/`, `#/r/<id>`, `#/news`, `#/help`, `#/settings`), recorder, transcription, notifications, tour |
-| `db.js` | IndexedDB: `recordings`, `audio`, `chunks` (1 s chunks while recording, sealed into one Blob on stop) |
-| `aai.js` | AssemblyAI REST (`/upload`, `/transcript`), same models as `TranscriptionModel.swift` |
-| `sw.js` | Versioned app-shell cache, update flow, `push` and `notificationclick` handlers |
-| `manifest.webmanifest`, `icons/` | Install metadata (any, maskable, apple-touch) |
-| `changelog.json` | "What's new" panel; newest entry first |
+| `web/index.html`, `web/styles.css` | Shell, dark theme tokens from the Mac app, recorder and source dialogs |
+| `web/app.js` | Routing (`#/`, `#/r/<id>`, `#/news`, `#/help`, `#/settings`), recorder, upload outbox, team list, transcription, share, notifications, tour |
+| `web/api.js` | Client for the team server (`api/…`); on 401 it sends the user to the TMF login |
+| `web/db.js` | IndexedDB outbox: `recordings`, `audio`, `chunks` (1 s chunks while recording, sealed on stop) |
+| `web/sw.js` | Versioned app-shell cache (never `api/`), update flow, `push` and `notificationclick` |
+| `server/server.mjs` | Team API, Node 24 standard library only. Test: `node --test server/server.test.mjs` |
 
-Features: install prompt (Android/Chromium) and Add to Home Screen steps (iOS), microphone recording with
-level meter, silence warning and screen wake lock, crash recovery of unfinished recordings, transcription
-with speakers, search over names and transcripts, save audio and share transcript, local notifications
-when a transcript is ready or a recording stops by itself, "What's new" with an unread dot, guides,
-first-run tour (replayable), offline use, and an "Update" banner when a new version is deployed.
+## How it works
 
-## Data and privacy
+- **Login:** Caddy gates the static files with the TMF session (`auth-internal /api/auth/profile`). The API
+  validates the same `tmfint_access_token` cookie against the internal Supabase (`/auth/v1/user`) to know who is
+  calling, and answers 401 JSON with `loginUrl`.
+- **Recording:** a phone records its microphone. On a computer, **Microphone + computer sound** asks the browser
+  to share a tab or screen with audio (`getDisplayMedia`) and mixes it with the microphone in an `AudioContext`.
+  Phones cannot capture other apps' sound from a browser.
+- **Upload:** when a recording stops it goes to the server (`PUT api/recordings/<id>/audio`). The local copy is
+  deleted only after the server has it; offline it waits as "Waiting to upload" and retries when back online.
+- **Team view:** everyone sees every recording, grouped by owner ("You" first). Only the owner renames or
+  deletes; anyone can transcribe or share.
+- **Transcription:** the server uploads the audio to AssemblyAI with the team key (`ASSEMBLYAI_API_KEY`), polls
+  it and stores the transcript, so it finishes even if the app closes. In-flight jobs resume on restart.
+- **Share:** sends the audio file and a `.txt` with the transcript (plus the text) through the share sheet. Where
+  files cannot be shared, it downloads both and copies the text.
 
-- Recordings, audio and transcripts live only in the browser's IndexedDB on that device. There is no
-  sync with the Mac app or between devices.
-- Each user enters their own AssemblyAI API key in Settings (stored in `localStorage`, like the Mac app
-  stores it in UserDefaults). The browser calls `api.assemblyai.com` directly; AssemblyAI answers CORS `*`.
-- The service worker caches only the public shell, never API responses.
+## API
 
-## Deploying
+| Method and path | Who | Does |
+|---|---|---|
+| `GET api/me` | any TMF user | `{ email }` |
+| `GET api/recordings` | any | all recordings, newest first, with `text` for search (no utterances) |
+| `GET api/recordings/<id>` | any | one recording with the full transcript |
+| `PUT api/recordings/<id>/audio` | owner | upload; metadata in `x-memois-meta` (URI-encoded JSON). Max 1 GB |
+| `GET api/recordings/<id>/audio` | any | the audio file |
+| `POST api/recordings/<id>/transcribe` | any | `{ model, speakerLabels }`, 202 and status `processing` |
+| `PATCH` / `DELETE api/recordings/<id>` | owner | rename / delete |
 
-Serve the `web/` folder as static files over HTTPS. Paths are relative, so it works at the root or under a
-sub-path; a dedicated host such as `memois.internal.themindfactory.es` is the simplest option.
+Data: `DATA_DIR/recordings/<id>.json` and `DATA_DIR/audio/<id>`.
 
-- HTTPS is mandatory (microphone, service worker, `crypto.randomUUID`).
-- `Content-Type: application/manifest+json` for `.webmanifest`.
-- `Cache-Control: no-cache` for `sw.js` and `index.html`; other files may be cached (the SW versions them).
-- Do not block `microphone` or `screen-wake-lock` with `Permissions-Policy`.
-- The CSP is a `<meta>` in `index.html` (`connect-src 'self' https://api.assemblyai.com`). A CSP header
-  added by the proxy must allow the same.
-- If a login (forward auth) sits in front, it must not answer `sw.js`, `manifest.webmanifest` or `icons/*`
-  with an HTML login page, or installation fails. The SW serves the shell from cache, so after the first
-  visit the app opens offline even if the session expired. If the SSO must gate every launch, switch
-  navigations in `sw.js` to network-first.
+## Deployment (TMF internal box, `tmf-internal`)
 
-Releasing a change: bump `VERSION` in `sw.js` and `app.js`, add an entry at the top of `changelog.json`,
-and list any new file in the `SHELL` array of `sw.js`.
+| Piece | Where |
+|---|---|
+| Static files | `/srv/www/memois` ← `rsync -a --delete web/ tmf-internal:/srv/www/memois/` |
+| API code | `/srv/memois-api/server.mjs` ← `scp server/server.mjs` then `docker restart memois-api-internal` |
+| API container | `~/apps/memois-deploy/docker-compose.yml` (`node:24-alpine`, no build, `127.0.0.1:3019`) |
+| Secrets | `~/apps/memois-deploy/.env` (600): `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ASSEMBLYAI_API_KEY`, … |
+| Data | `~/apps/memois-deploy/data` (owner 1000, 700). Back it up before deleting anything |
+| Caddy | `/etc/caddy/sites/memois-internal.caddy`: `api/*` → 3019, public `sw.js`/manifest/icons, rest behind login with `header_up -Origin` |
 
-## Pending (owned by the infrastructure/login work)
-
-- Hosting on the TMF internal VPS and the TMF login.
-- Web Push with the app closed: needs a backend with VAPID keys and a subscription endpoint. The SW already
-  shows `{title, body, url}` payloads from `push` events; the page would then call
-  `registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })` and send the
-  subscription to that backend. Today notifications are local and only fire while the page is alive.
-- Server-side AssemblyAI key (instead of one key per user) would need a small proxy.
+Releasing a web change: bump `VERSION` in `sw.js` and `app.js`, add an entry at the top of `changelog.json`,
+and list any new file in `SHELL` in `sw.js`.
 
 ## Known limits
 
-- The phone records only its own microphone, not system audio from other apps.
+- Phones record only their own microphone. On a Mac, Chrome shares a tab's sound; whole-screen sound needs
+  macOS 14.2 or later.
 - iOS may pause the microphone when the phone locks or another app takes the foreground.
-- Notifications on iPhone need iOS 16.4+ and the app installed on the Home Screen.
-- WebM recordings from Chrome have no duration header, so the audio player may not show the total length;
-  Memois shows the measured duration instead.
-
-## Testing
-
-```bash
-python3 -m http.server 8787 --bind 127.0.0.1 --directory web &
-npm i --no-save playwright
-BASE_URL=http://127.0.0.1:8787/ node tests/pwa-e2e.mjs                       # AssemblyAI mocked
-SPEECH_WAV=speech.wav AAI_KEY=... BASE_URL=http://127.0.0.1:8787/ node tests/pwa-e2e.mjs  # real call
-```
-
-The script covers tour, empty state, service worker, installability, settings, recording, transcription,
-search, news, help, offline, a bad API key, crash recovery, the update banner, 320 px overflow and the
-desktop split. Screenshots go to `artifacts/mobile-pwa/`.
+- Notifications are local (they fire while the page is alive). Web Push with the app closed needs VAPID keys
+  and a subscription endpoint in the server; the SW already handles `{title, body, url}` push payloads.
+- The team list and transcripts need a connection; offline you can only record.
+- Not synced with Memois for Mac.

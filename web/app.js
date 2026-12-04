@@ -1,7 +1,7 @@
 import { db } from './db.js';
-import { MODELS, DEFAULT_MODEL, upload, submit, fetchTranscript } from './aai.js';
+import { MODELS, DEFAULT_MODEL, api } from './api.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');
@@ -13,13 +13,21 @@ const store = {
   set(k, v) { try { localStorage.setItem('memois.' + k, JSON.stringify(v)); } catch { /* defaults */ } },
 };
 
-const state = { recordings: [], q: '', changelog: [], installPrompt: null, waiting: null, listScroll: 0, page: null };
+// recordings = this device's outbox (IndexedDB, not uploaded yet) + the team's recordings on the server.
+const state = { recordings: [], server: [], me: null, full: {}, q: '', changelog: [], installPrompt: null, waiting: null, listScroll: 0, page: null };
 const polling = new Set();
+const uploading = new Set();
+const audioCache = new Map(); // id -> Blob downloaded from the server
 let rec = null; // active recording session
 let player = { id: null, el: null, url: null };
 
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isMobile = () => isIOS() || /android|mobile/i.test(navigator.userAgent);
+// Browsers only share another tab's or the computer's sound on desktop.
+const canRecordSystem = () => !isMobile() && !!navigator.mediaDevices?.getDisplayMedia;
+const mine = (r) => r.local || r.owner === state.me;
+const personName = (email) => (email || '').split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const canNotify = () => 'Notification' in window;
 
 const fmtDur = (ms) => {
@@ -32,8 +40,9 @@ const mb = (b) => `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB`;
 
 const STATUS = {
   recording: ['Recording', 'live'],
-  ready: ['Not transcribed', ''],
+  pending: ['Waiting to upload', 'warn'],
   uploading: ['Uploading…', 'busy'],
+  uploaded: ['Not transcribed', ''],
   processing: ['Transcribing…', 'busy'],
   done: ['Transcribed', 'ok'],
   failed: ['Failed', 'err'],
@@ -47,28 +56,65 @@ function parseRoute() {
 
 // ---------- data ----------
 
-async function load() {
-  state.recordings = (await db.all()).sort((a, b) => b.createdAt - a.createdAt);
+// Offline keeps the last team list; local recordings always show.
+async function load({ remote = true } = {}) {
+  if (remote && navigator.onLine) {
+    try { state.server = await api.list(); } catch { /* offline or server down: keep the last list */ }
+  }
+  const local = (await db.all()).map((r) => ({ ...r, local: true, owner: state.me }));
+  const ids = new Set(local.map((r) => r.id));
+  state.recordings = [...local, ...state.server.filter((r) => !ids.has(r.id))].sort((a, b) => b.createdAt - a.createdAt);
 }
 
-// Always patch the stored copy, so a rename and a finishing transcript never overwrite each other.
+// Local outbox entries only. Always patch the stored copy, so two updates never overwrite each other.
 async function patch(id, changes) {
   const r = await db.get(id);
   if (!r) return null;
   Object.assign(r, changes);
   await db.put(r);
-  await load();
+  await load({ remote: false });
   refresh();
   return r;
+}
+
+// Server recordings: replace our copy with what the server answered.
+function merge(r) {
+  const i = state.server.findIndex((x) => x.id === r.id);
+  const { transcript, ...summary } = r;
+  if (transcript) state.full[r.id] = transcript;
+  if (i >= 0) state.server[i] = { ...state.server[i], ...summary, ...(transcript ? { text: transcript.text } : {}) };
+  else state.server.unshift({ ...summary, text: transcript?.text ?? '' });
+  return load({ remote: false }).then(refresh);
 }
 
 async function seal(r, recovered = false) {
   const chunks = await db.chunks(r.id);
   if (!chunks.length) { await db.remove(r.id); return false; }
   if (recovered) Object.assign(r, { durationMs: chunks.length * 1000, recovered: true });
-  r.status = 'ready';
+  r.status = 'pending';
   await db.seal(r, new Blob(chunks, { type: r.mimeType }));
   return true;
+}
+
+// Moves a finished recording from this device to the team server. The local copy is deleted only after the server has it.
+async function uploadLocal(id) {
+  if (uploading.has(id) || !navigator.onLine) return;
+  uploading.add(id);
+  try {
+    const r = await patch(id, { status: 'uploading', error: null });
+    if (!r) return;
+    const saved = await api.upload(r, await db.audio(id));
+    await db.remove(id);
+    await merge(saved);
+  } catch (err) {
+    await patch(id, { status: 'pending', error: err.api ? err.message : 'Upload failed. Memois retries when you are back online.' });
+  } finally {
+    uploading.delete(id);
+  }
+}
+
+function uploadPending() {
+  state.recordings.filter((r) => r.local && r.status === 'pending').forEach((r) => uploadLocal(r.id));
 }
 
 // ---------- views ----------
@@ -87,18 +133,23 @@ function installCard() {
 
 function listHtml(activeId) {
   if (!state.recordings.length) {
-    return `<div class="empty"><h2>No recordings yet</h2><p>Tap <strong>Record</strong> to capture your first meeting. Everything stays on this device.</p><a class="btn btn-ghost btn-small" href="#/help">How it works</a></div>`;
+    return `<div class="empty"><h2>No recordings yet</h2><p>Tap <strong>Record</strong> to capture your first meeting. Everyone at TMF will see it, grouped under your name.</p><a class="btn btn-ghost btn-small" href="#/help">How it works</a></div>`;
   }
   const q = state.q.trim().toLowerCase();
-  const items = q ? state.recordings.filter((r) => `${r.name} ${r.transcript?.text ?? ''}`.toLowerCase().includes(q)) : state.recordings;
+  const items = q ? state.recordings.filter((r) => `${r.name} ${r.text ?? ''} ${personName(r.owner)}`.toLowerCase().includes(q)) : state.recordings;
   if (!items.length) return `<p class="empty-small">No recordings match “${esc(state.q)}”.</p>`;
-  return `<ul class="list">${items.map((r) => `<li><a class="item${r.id === activeId ? ' is-active' : ''}" href="#/r/${r.id}"${r.id === activeId ? ' aria-current="page"' : ''}>
+  // Grouped by person: you first, then everyone else alphabetically.
+  const groups = new Map();
+  for (const r of items) { const k = mine(r) ? '' : r.owner; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const keys = [...groups.keys()].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : personName(a).localeCompare(personName(b))));
+  return keys.map((k, gi) => `<section class="group" aria-labelledby="g-${gi}"><h2 class="group-title" id="g-${gi}">${k ? esc(personName(k)) : 'You'} <span class="muted">${groups.get(k).length}</span></h2>
+    <ul class="list">${groups.get(k).map((r) => `<li><a class="item${r.id === activeId ? ' is-active' : ''}" href="#/r/${r.id}"${r.id === activeId ? ' aria-current="page"' : ''}>
       <span class="item-name">${esc(r.name)}</span>
-      <span class="item-meta">${fmtDate(r.createdAt)} · ${fmtDur(r.durationMs)}</span>${chip(r)}</a></li>`).join('')}</ul>`;
+      <span class="item-meta">${fmtDate(r.createdAt)} · ${fmtDur(r.durationMs)}${r.source === 'mic+system' ? ' · Mic + computer' : ''}</span>${chip(r)}</a></li>`).join('')}</ul></section>`).join('');
 }
 
 function notifyOffer(r) {
-  if (!['uploading', 'processing'].includes(r.status)) return '';
+  if (r.status !== 'processing') return '';
   if (!canNotify()) {
     return isIOS() && !isStandalone() ? '<p class="hint">Install Memois on your Home Screen to get a notification when transcripts are ready.</p>' : '';
   }
@@ -111,11 +162,12 @@ function notifyOffer(r) {
 const speakerClass = (s) => 'spk-' + ((String(s).charCodeAt(0) || 0) % 5);
 
 function transcriptHtml(r) {
-  if (['uploading', 'processing'].includes(r.status)) {
-    return '<p class="muted"><span class="spinner" aria-hidden="true"></span> Transcribing. You can leave this screen; Memois keeps checking.</p>';
+  if (r.status === 'processing') {
+    return '<p class="muted"><span class="spinner" aria-hidden="true"></span> Transcribing on the TMF server. You can close Memois; the transcript will be waiting.</p>';
   }
   if (r.status !== 'done') return '';
-  const t = r.transcript;
+  const t = state.full[r.id];
+  if (!t) return '<p class="muted"><span class="spinner" aria-hidden="true"></span> Loading the transcript…</p>';
   const body = t.utterances?.length
     ? `<ol class="utterances">${t.utterances.map((u) => `<li><p class="spk ${speakerClass(u.speaker)}">Speaker ${esc(u.speaker)} <time>${fmtDur(u.start)}</time></p><p>${esc(u.text)}</p></li>`).join('')}</ol>`
     : `<p>${esc(t.text) || '<span class="muted">No speech was detected.</span>'}</p>`;
@@ -123,24 +175,27 @@ function transcriptHtml(r) {
 }
 
 function detailHtml(r) {
-  const busy = ['uploading', 'processing'].includes(r.status);
-  const transcribe = r.status === 'recording' ? ''
-    : busy ? '<button class="btn btn-primary" type="button" disabled>Transcribing…</button>'
+  const own = mine(r);
+  const transcribe = r.local ? (r.status === 'pending' ? `<button class="btn btn-primary" type="button" data-action="upload" data-id="${r.id}">Upload now</button>` : '')
+    : r.status === 'processing' ? '<button class="btn btn-primary" type="button" disabled>Transcribing…</button>'
     : r.status === 'done' ? ''
     : `<button class="btn btn-primary" type="button" data-action="transcribe" data-id="${r.id}">${r.status === 'failed' ? 'Try again' : 'Transcribe'}</button>`;
+  const title = own && !r.local
+    ? `<label class="sr-only" for="name">Recording name</label><input class="title-input" id="name" data-id="${r.id}" value="${esc(r.name)}" maxlength="120" autocomplete="off">`
+    : `<h1 class="title-static">${esc(r.name)}</h1>`;
   return `<article class="detail">
     <a class="back" href="#/"><span aria-hidden="true">‹</span> Recordings</a>
-    <label class="sr-only" for="name">Recording name</label>
-    <input class="title-input" id="name" data-id="${r.id}" value="${esc(r.name)}" maxlength="120" autocomplete="off">
-    <p class="meta">${fmtDate(r.createdAt)} · ${fmtDur(r.durationMs)} ${chip(r)}${r.recovered ? ' <span class="chip">Recovered</span>' : ''}</p>
+    ${title}
+    <p class="meta">${own ? 'You' : esc(personName(r.owner))} · ${fmtDate(r.createdAt)} · ${fmtDur(r.durationMs)}${r.source === 'mic+system' ? ' · Mic + computer sound' : ''} ${chip(r)}${r.recovered ? ' <span class="chip">Recovered</span>' : ''}</p>
     ${r.status === 'recording' ? '<p class="muted">This recording is still in progress.</p>' : '<div id="player-slot"></div>'}
     <div class="actions">
       ${transcribe}
+      ${r.status === 'done' ? `<button class="btn btn-primary" type="button" data-action="share" data-id="${r.id}">Share audio and transcript</button>` : ''}
       <button class="btn btn-ghost" type="button" data-action="save-audio" data-id="${r.id}"${r.status === 'recording' ? ' disabled' : ''}>Save audio</button>
-      ${r.status === 'done' ? `<button class="btn btn-ghost" type="button" data-action="share" data-id="${r.id}">Share transcript</button>` : ''}
-      <button class="btn btn-ghost btn-danger" type="button" data-action="delete" data-id="${r.id}"${r.status === 'recording' ? ' disabled' : ''}>Delete</button>
+      ${own ? `<button class="btn btn-ghost btn-danger" type="button" data-action="delete" data-id="${r.id}"${['recording', 'uploading'].includes(r.status) ? ' disabled' : ''}>Delete</button>` : ''}
     </div>
-    ${r.status === 'failed' ? `<p class="error" role="alert">${esc(r.error)}</p>` : ''}
+    ${r.local && r.status === 'pending' ? `<p class="hint">Saved on this device. It goes to the TMF server as soon as there is a connection.</p>` : ''}
+    ${r.error && ['failed', 'pending'].includes(r.status) ? `<p class="error" role="alert">${esc(r.error)}</p>` : ''}
     ${notifyOffer(r)}
     ${transcriptHtml(r)}
   </article>`;
@@ -189,11 +244,10 @@ function viewSettings() {
   const model = store.get('model', DEFAULT_MODEL);
   return `<div class="page">
     <header class="page-head"><h1>Settings</h1></header>
+    <section class="card" aria-labelledby="h-ac"><h2 id="h-ac">Account</h2>
+      <p>${state.me ? `Signed in to TMF as <strong>${esc(state.me)}</strong>.` : 'Checking your TMF session…'}</p></section>
     <section class="card" aria-labelledby="h-tx"><h2 id="h-tx">Transcription</h2>
-      <label class="label" for="key">AssemblyAI API key</label>
-      <div class="row row-input"><input id="key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" value="${esc(store.get('apiKey', ''))}" aria-describedby="key-hint">
-        <button class="btn btn-ghost btn-small" type="button" data-action="toggle-key" aria-pressed="false">Show</button></div>
-      <p class="hint" id="key-hint">Stored only on this device. A free <a href="https://www.assemblyai.com/" target="_blank" rel="noopener">AssemblyAI</a> account includes $50 of credit, around 185 hours.</p>
+      <p class="hint">Memois uses the TMF team AssemblyAI account. There is no key to add.</p>
       <label class="label" for="model">Model</label>
       <select id="model">${Object.entries(MODELS).map(([id, m]) => `<option value="${id}"${id === model ? ' selected' : ''}>${m.label}</option>`).join('')}</select>
       <label class="check"><input type="checkbox" id="speakers"${store.get('speakerLabels', true) ? ' checked' : ''}> Identify speakers</label>
@@ -202,7 +256,7 @@ function viewSettings() {
     <section class="card" aria-labelledby="h-in"><h2 id="h-in">Install</h2>${installSettings()}</section>
     <section class="card" aria-labelledby="h-st"><h2 id="h-st">Storage</h2>
       <p id="storage">Checking space…</p>
-      <p class="hint">Recordings live only in this browser on this device and are not synced with Memois for Mac. Clearing this site's data deletes them, so save the audio of anything important.</p></section>
+      <p class="hint">Recordings and transcripts are stored on the TMF server and everyone at TMF can see them. A recording stays on this device only until it uploads. Memois for Mac is not synced.</p></section>
     <section class="card" aria-labelledby="h-gd"><h2 id="h-gd">Guides</h2>
       <div class="row"><button class="btn btn-ghost btn-small" type="button" data-action="tour">Replay the tour</button><a class="btn btn-ghost btn-small" href="#/help">Open guides</a></div></section>
     <p class="version">Memois web ${VERSION}</p>
@@ -211,23 +265,24 @@ function viewSettings() {
 
 const GUIDES = [
   ['Record a meeting', `<ol class="steps"><li>Tap <strong>Record</strong>. The first time, allow the microphone.</li>
-    <li>Place the phone near the people talking, screen up.</li>
+    <li>On a computer, choose <strong>Microphone + computer sound</strong> for calls in Meet, Teams or Zoom. Pick the tab or screen with the call and turn on <strong>Share audio</strong> (on a Mac, share the tab: whole-screen sound needs macOS 14.2 or later).</li>
+    <li>On a phone, browsers can only use the microphone. Put the call on speaker or place the phone near the people talking.</li>
     <li>Keep Memois open. The screen stays on while you record. On iPhone, locking the phone or switching apps can pause the microphone.</li>
-    <li>Tap <strong>Stop and save</strong>. Audio is saved every second, so a crash only loses the last moment.</li></ol>
+    <li>Tap <strong>Stop and save</strong>. Audio is saved every second, so a crash only loses the last moment. Then it uploads to the TMF server.</li></ol>
     <p>If Memois hears nothing for a while, it warns you on the recording screen.</p>`],
-  ['Transcribe and share', `<ol class="steps"><li>Add your AssemblyAI API key in <a href="#/settings">Settings</a>.</li>
-    <li>Open a recording and tap <strong>Transcribe</strong>.</li>
-    <li>You can leave the screen. The transcript appears when it is ready, with who said what.</li>
-    <li>Use <strong>Share transcript</strong> to send it, or <strong>Save audio</strong> to keep the file.</li></ol>
+  ['Transcribe and share', `<ol class="steps"><li>Open a recording and tap <strong>Transcribe</strong>. It uses the TMF team AssemblyAI account.</li>
+    <li>You can close Memois. The server finishes the transcript, with who said what.</li>
+    <li><strong>Share audio and transcript</strong> sends the audio file and the text together. <strong>Save audio</strong> keeps just the file.</li></ol>
     <p>Universal-3.5 Pro is the most accurate. Universal-2 is cheaper and covers 99 languages.</p>`],
+  ['Team recordings', `<p>Everyone signed in to TMF sees every recording, grouped by the person who made it. Only that person can rename or delete it. Anyone can transcribe it.</p>`],
   ['Install on your phone', `<p><strong>iPhone and iPad:</strong> open Memois in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</p>
     <p><strong>Android:</strong> tap <strong>Install</strong> in Memois, or open the Chrome menu and choose <strong>Install app</strong>.</p>
     <p><strong>Computer:</strong> in Chrome or Edge, use the install icon in the address bar.</p>`],
   ['Notifications', `<p>Turn them on in <a href="#/settings">Settings</a>. On iPhone they need iOS 16.4 or later and Memois installed on the Home Screen.</p>
     <p>Memois checks transcripts while it is open or recently in the background. If your phone suspends it, you will see the result the next time you open it.</p>`],
-  ['Your data and privacy', `<p>Recordings and transcripts stay in this browser on this device. Audio is sent to AssemblyAI only when you tap <strong>Transcribe</strong>, with your own API key.</p>
-    <p>Nothing is synced with Memois for Mac yet. Save the audio or share the transcript to keep a copy elsewhere.</p>`],
-  ['Working offline', `<p>Once opened, Memois works without a connection: you can record and read transcripts. Transcribing needs a connection. If it drops while transcribing, Memois carries on when you are back online.</p>`],
+  ['Your data and privacy', `<p>Recordings and transcripts are stored on the TMF internal server, behind the TMF login, and every TMF member can see them. Audio is sent to AssemblyAI only when someone taps <strong>Transcribe</strong>.</p>
+    <p>Nothing is synced with Memois for Mac yet.</p>`],
+  ['Working offline', `<p>Without a connection you can still record: the recording waits on this device and uploads by itself when you are back online. The team list and transcripts need a connection.</p>`],
 ];
 
 function viewHelp() {
@@ -261,13 +316,33 @@ function attachPlayer(id) {
     el.className = 'player';
     el.setAttribute('aria-label', 'Recording audio');
     player = { id, el, url: null };
-    db.audio(id).then((blob) => {
+    audioBlob(id).then((blob) => {
       if (player.id !== id || !blob) return;
       player.url = URL.createObjectURL(blob);
       el.src = player.url;
-    });
+    }).catch(() => {});
   }
   slot.replaceWith(player.el); // re-inserted in the same task, so playback is not interrupted
+}
+
+// A Blob (not a URL) so Safari can play it without range requests and it can be shared as a file.
+async function audioBlob(id) {
+  const local = await db.audio(id);
+  if (local) return local;
+  if (!audioCache.has(id)) {
+    const p = api.audio(id);
+    audioCache.set(id, p);
+    p.catch(() => audioCache.delete(id));
+  }
+  return audioCache.get(id);
+}
+
+// Full transcripts are loaded when a recording is opened; the list only carries the text for search.
+async function loadFull(id) {
+  const r = state.recordings.find((x) => x.id === id);
+  if (!r || r.local || r.status !== 'done' || state.full[id] || loadFull.busy?.has(id)) return;
+  (loadFull.busy ??= new Set()).add(id);
+  try { await merge(await api.get(id)); } catch { /* shown again on the next refresh */ } finally { loadFull.busy.delete(id); }
 }
 
 function draw() {
@@ -281,6 +356,7 @@ function draw() {
   });
   $('#record-fab').hidden = !!rec || !['', 'r'].includes(page);
   attachPlayer(page === 'r' ? id : null);
+  if (page === 'r') loadFull(id);
   if (page === 'news') markNewsSeen();
   if (page === 'settings') navigator.storage?.estimate?.().then((e) => { const el = $('#storage'); if (el) el.textContent = `Using ${mb(e.usage)} of about ${mb(e.quota)} available on this device.`; });
   const title = { settings: 'Settings', help: 'Help', news: "What's new" }[page];
@@ -307,6 +383,7 @@ function onNav() {
   if (prev === '') state.listScroll = scrollY;
   state.page = page;
   draw();
+  if (page === '') load().then(refresh); // back on the list: show what teammates recorded meanwhile
   if (!$('#tour').hidden) return;
   $('#view').focus({ preventScroll: true });
   scrollTo(0, page === '' ? state.listScroll : 0);
@@ -335,28 +412,72 @@ function updateDot() {
 
 // ---------- recording ----------
 
-async function startRecording() {
+function chooseSource() {
+  if (!canRecordSystem()) return startRecording(false);
+  $('#source').hidden = false;
+  $('.shell').inert = true;
+  $('#record-fab').hidden = true;
+  $('#source [data-action=record-system]').focus();
+}
+
+function closeSource() {
+  $('#source').hidden = true;
+  $('.shell').inert = false;
+  $('#record-fab').hidden = !['', 'r'].includes(parseRoute().page);
+}
+
+// Computer sound: the browser asks which tab or screen to share; its audio is mixed with the microphone.
+async function systemAudio() {
+  let display;
+  try {
+    display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' });
+  } catch (err) {
+    toast(err.name === 'NotAllowedError' ? 'Sharing was cancelled. Nothing was recorded.' : `Could not capture the computer sound: ${err.message}`);
+    return null;
+  }
+  if (!display.getAudioTracks().length) {
+    display.getTracks().forEach((t) => t.stop());
+    toast('No sound was shared. Choose the tab or screen with the call and turn on “Share audio”.');
+    return null;
+  }
+  return display;
+}
+
+async function startRecording(withSystem) {
+  closeSource();
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
     return toast('Recording needs a secure (https) connection and an up-to-date browser.');
   }
-  let stream;
+  const display = withSystem ? await systemAudio() : null;
+  if (withSystem && !display) return;
+  let mic;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (err) {
+    display?.getTracks().forEach((t) => t.stop());
     return toast(err.name === 'NotAllowedError' ? 'Microphone access was denied. Allow it in your browser settings and try again.' : `Could not use the microphone: ${err.message}`);
+  }
+  let stream = mic, mix = null;
+  if (display) {
+    mix = new AudioContext();
+    const out = mix.createMediaStreamDestination();
+    mix.createMediaStreamSource(mic).connect(out);
+    mix.createMediaStreamSource(new MediaStream(display.getAudioTracks())).connect(out);
+    stream = out.stream;
   }
   const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
   const mr = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   const now = new Date();
-  const r = { id: crypto.randomUUID(), createdAt: now.getTime(), name: `Meeting ${fmtDate(now)}`, durationMs: 0, mimeType: mr.mimeType || mimeType || 'audio/webm', status: 'recording', transcript: null };
+  const r = { id: crypto.randomUUID(), createdAt: now.getTime(), name: `Meeting ${fmtDate(now)}`, durationMs: 0, mimeType: mr.mimeType || mimeType || 'audio/webm', status: 'recording', source: display ? 'mic+system' : 'mic' };
   await db.put(r);
-  rec = { mr, stream, r, seq: 0, startedAt: performance.now(), pending: Promise.resolve(), lastSound: performance.now() };
+  rec = { mr, stream, mic, display, mix, r, seq: 0, startedAt: performance.now(), pending: Promise.resolve(), lastSound: performance.now() };
   mr.ondataavailable = (ev) => {
     if (!ev.data.size) return;
     const seq = rec.seq++;
     rec.pending = rec.pending.then(() => db.putChunk(r.id, seq, ev.data));
   };
-  stream.getAudioTracks()[0]?.addEventListener('ended', () => stopRecording('The microphone stopped, maybe another app took it. What was recorded is saved.'));
+  mic.getAudioTracks()[0]?.addEventListener('ended', () => stopRecording('The microphone stopped, maybe another app took it. What was recorded is saved.'));
+  display?.getAudioTracks()[0]?.addEventListener('ended', () => stopRecording('Screen sharing stopped, so the recording stopped too. What was recorded is saved.'));
   mr.start(1000);
   openRecorder();
 }
@@ -366,7 +487,8 @@ function openRecorder() {
   $('.shell').inert = true;
   $('#record-fab').hidden = true;
   $('#rec-hint').classList.remove('is-warn');
-  $('#rec-hint').textContent = 'Keep Memois open while you record. The screen stays on.';
+  $('#rec-hint').textContent = recHint();
+  $('#rec-title').lastChild.textContent = rec.display ? 'Recording mic + computer' : 'Recording';
   $('#recorder .btn-stop').focus();
   keepAwake();
   try {
@@ -394,9 +516,13 @@ function openRecorder() {
     const silent = performance.now() - rec.lastSound > 10000;
     const hint = $('#rec-hint');
     hint.classList.toggle('is-warn', silent);
-    hint.textContent = silent ? 'No sound for 10 seconds. Check that the microphone is not covered or muted.' : 'Keep Memois open while you record. The screen stays on.';
+    hint.textContent = silent ? 'No sound for 10 seconds. Check that the microphone is not covered or muted.' : recHint();
   }, 500);
 }
+
+const recHint = () => rec?.display ? 'Recording your microphone and the shared tab or screen. Keep sharing until you stop.'
+  : isMobile() ? 'Keep Memois open while you record. Phones only record the microphone: put calls on speaker.'
+  : 'Keep Memois open while you record. The screen stays on.';
 
 async function keepAwake() {
   try { if (rec) rec.wake = await navigator.wakeLock?.request('screen'); } catch { /* not supported or not allowed */ }
@@ -405,10 +531,11 @@ async function keepAwake() {
 async function endSession() {
   const cur = rec;
   if (cur.mr.state !== 'inactive') await new Promise((res) => { cur.mr.addEventListener('stop', res, { once: true }); cur.mr.stop(); });
-  cur.stream.getTracks().forEach((t) => t.stop());
+  [cur.stream, cur.mic, cur.display].forEach((s) => s?.getTracks().forEach((t) => t.stop()));
   clearInterval(cur.timer);
   cancelAnimationFrame(cur.raf);
   cur.ctx?.close();
+  cur.mix?.close();
   cur.wake?.release().catch(() => {});
   await cur.pending;
   rec = null;
@@ -425,13 +552,14 @@ async function stopRecording(reason) {
   const r = cur.r;
   r.durationMs = Math.round(performance.now() - cur.startedAt);
   const saved = await seal(r);
-  await load();
+  await load({ remote: false });
   if (!saved) { draw(); return toast('Nothing was recorded.'); }
   navigator.storage?.persist?.();
   location.hash = '#/r/' + r.id;
   draw();
-  toast(reason || 'Recording saved.');
+  toast(reason || 'Recording saved. Uploading it to the TMF server.');
   if (reason && document.visibilityState === 'hidden') notify('Recording stopped', reason, r.id);
+  uploadLocal(r.id);
 }
 
 async function discardRecording() {
@@ -439,7 +567,7 @@ async function discardRecording() {
   rec.stopping = true;
   const cur = await endSession();
   await db.remove(cur.r.id);
-  await load();
+  await load({ remote: false });
   draw();
   $('#record-fab').focus();
   toast('Recording discarded.');
@@ -447,56 +575,36 @@ async function discardRecording() {
 
 // ---------- transcription ----------
 
+// The server uploads to AssemblyAI with the team key and keeps going if Memois closes; the app only watches.
 async function transcribe(id) {
-  const key = store.get('apiKey', '').trim();
-  if (!key) {
-    toast('Add your AssemblyAI API key first.');
-    location.hash = '#/settings';
-    return;
-  }
   if (!navigator.onLine) return toast('You are offline. Transcribe when you are back online.');
-  const model = store.get('model', DEFAULT_MODEL);
-  await patch(id, { status: 'uploading', error: null, model });
   try {
-    const url = await upload(await db.audio(id), key);
-    const transcriptId = await submit(url, key, model, store.get('speakerLabels', true));
-    const r = await patch(id, { status: 'processing', transcriptId });
-    if (r) poll(r);
+    await merge(await api.transcribe(id, store.get('model', DEFAULT_MODEL), store.get('speakerLabels', true)));
+    poll(id);
   } catch (err) {
-    await patch(id, { status: 'failed', error: err.api ? err.message : 'Upload failed. Check your connection and try again.' });
+    toast(err.api ? err.message : 'Could not reach the TMF server. Check your connection and try again.');
   }
 }
 
-async function poll(r) {
-  if (polling.has(r.id)) return;
-  polling.add(r.id);
-  const key = store.get('apiKey', '').trim();
+async function poll(id) {
+  if (polling.has(id)) return;
+  polling.add(id);
   try {
     for (;;) {
-      const t = await fetchTranscript(r.transcriptId, key);
-      if (t.status === 'completed') {
-        const done = await patch(r.id, {
-          status: 'done',
-          transcript: { text: t.text ?? '', model: t.speech_model_used ?? null, utterances: (t.utterances ?? []).map((u) => ({ speaker: u.speaker, text: u.text, start: u.start })) },
-        });
-        if (done) transcriptReady(done);
-        return;
-      }
-      if (t.status === 'error') { await patch(r.id, { status: 'failed', error: t.error || 'Transcription failed.' }); return; }
-      await sleep(3000);
-      if (!(await db.get(r.id))) return; // deleted meanwhile
+      await sleep(4000);
+      const r = await api.get(id);
+      await merge(r);
+      if (r.status === 'done') { if (r.owner === state.me) transcriptReady(r); return; }
+      if (r.status !== 'processing') return;
     }
-  } catch (err) {
-    if (err.api) await patch(r.id, { status: 'failed', error: err.message });
-    // Network errors keep the recording in "Transcribing" and resume when back online.
-  } finally {
-    polling.delete(r.id);
+  } catch { /* offline or deleted: resumes on the next online or visibility change */ } finally {
+    polling.delete(id);
   }
 }
 
 function resumePolling() {
   if (!navigator.onLine) return;
-  state.recordings.filter((r) => r.status === 'processing' && r.transcriptId).forEach(poll);
+  state.recordings.filter((r) => !r.local && r.status === 'processing').forEach((r) => poll(r.id));
 }
 
 function transcriptReady(r) {
@@ -531,7 +639,7 @@ async function enableNotifications() {
 const TOUR = [
   { el: '#record-fab', title: 'Record a meeting', text: "Tap Record to capture a meeting with your phone's microphone. Audio is saved every second." },
   { el: '[data-tour=search]', title: 'Find anything', text: 'Search recordings by name or by any word in their transcript.' },
-  { el: '[data-tab=settings]', title: 'Add your AssemblyAI key', text: 'Transcription uses your own AssemblyAI key. Add it once in Settings.' },
+  { el: '#list', title: 'Your team', text: 'Everyone at TMF sees every recording, grouped by the person who made it.' },
   { el: '[data-tab=news]', title: "What's new", text: 'After each update, a dot here tells you what changed.' },
   { el: '[data-tab=help]', title: 'Guides', text: 'Short guides live in Help, and you can replay this tour from there.' },
 ];
@@ -607,39 +715,66 @@ function registerServiceWorker() {
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.navigate) location.href = e.data.navigate; });
 }
 
+async function audioFile(id) {
+  const r = state.recordings.find((x) => x.id === id);
+  const blob = r && (await audioBlob(id).catch(() => null));
+  if (!blob) { toast('The audio file is missing.'); return null; }
+  const ext = r.mimeType.includes('mp4') ? 'm4a' : 'webm';
+  return new File([blob], `${r.name.replace(/[\\/:*?"<>|]+/g, '-')}.${ext}`, { type: r.mimeType.split(';')[0] });
+}
+
+function download(file) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 // ---------- events ----------
 
 const actions = {
-  record: startRecording,
+  record: chooseSource,
+  'record-system': () => startRecording(true),
+  'record-mic': () => startRecording(false),
+  'source-cancel': () => { closeSource(); $('#record-fab').focus(); },
   stop: () => stopRecording(),
   discard: discardRecording,
   transcribe: (el) => transcribe(el.dataset.id),
+  upload: (el) => uploadLocal(el.dataset.id),
   async 'save-audio'(el) {
-    const r = state.recordings.find((x) => x.id === el.dataset.id);
-    const blob = await db.audio(el.dataset.id);
-    if (!r || !blob) return toast('The audio file is missing.');
-    const ext = r.mimeType.includes('mp4') ? 'm4a' : 'webm';
-    const file = new File([blob], `${r.name.replace(/[\\/:*?"<>|]+/g, '-')}.${ext}`, { type: blob.type });
+    const file = await audioFile(el.dataset.id);
+    if (!file) return;
     if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: r.name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      try { await navigator.share({ files: [file], title: file.name }); return; } catch (e) { if (e.name === 'AbortError') return; }
     }
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    download(file);
   },
+  // Sends the audio file and the transcript together. Where the browser cannot share files,
+  // it downloads the audio and copies the transcript.
   async share(el) {
     const r = state.recordings.find((x) => x.id === el.dataset.id);
-    const t = r.transcript;
+    const t = state.full[r?.id];
+    if (!t) return toast('The transcript is still loading. Try again in a moment.');
     const text = `${r.name}\n\n${t.utterances?.length ? t.utterances.map((u) => `Speaker ${u.speaker}: ${u.text}`).join('\n\n') : t.text}`;
-    if (navigator.share) {
-      try { await navigator.share({ title: r.name, text }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    const file = await audioFile(r.id);
+    if (!file) return;
+    const transcriptFile = new File([text], file.name.replace(/\.\w+$/, '.txt'), { type: 'text/plain' });
+    const payloads = [{ files: [file, transcriptFile], title: r.name, text }, { files: [file, transcriptFile], title: r.name }];
+    for (const data of payloads) {
+      if (!navigator.canShare?.(data)) continue;
+      try { await navigator.share(data); return; } catch (e) { if (e.name === 'AbortError') return; }
     }
-    try { await navigator.clipboard.writeText(text); toast('Transcript copied.'); } catch { toast('Could not copy the transcript.'); }
+    download(file);
+    download(transcriptFile);
+    try { await navigator.clipboard.writeText(text); toast('Audio and transcript downloaded. The transcript is also copied.'); } catch { toast('Audio and transcript downloaded.'); }
   },
   async delete(el) {
-    if (!confirm('Delete this recording and its transcript? This cannot be undone.')) return;
-    await db.remove(el.dataset.id);
-    await load();
+    const r = state.recordings.find((x) => x.id === el.dataset.id);
+    if (!r || !confirm('Delete this recording and its transcript for everyone? This cannot be undone.')) return;
+    try {
+      if (r.local) await db.remove(r.id);
+      else { await api.remove(r.id); state.server = state.server.filter((x) => x.id !== r.id); }
+    } catch (err) { return toast(err.api ? err.message : 'Could not reach the TMF server. Try again.'); }
+    await load({ remote: false });
     location.hash = '#/';
     toast('Recording deleted.');
   },
@@ -647,13 +782,6 @@ const actions = {
   'notify-no': () => { store.set('notifyAsked', true); refresh(); },
   'notify-off': () => { store.set('notify', false); refresh(); },
   'notify-test': () => notify('Memois', 'Notifications are working.', null),
-  'toggle-key'(el) {
-    const input = $('#key');
-    const show = input.type === 'password';
-    input.type = show ? 'text' : 'password';
-    el.textContent = show ? 'Hide' : 'Show';
-    el.setAttribute('aria-pressed', String(show));
-  },
   install,
   'dismiss-install': () => { store.set('installDismissed', true); refresh(); },
   tour: startTour,
@@ -672,14 +800,13 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('input', (e) => {
   if (e.target.id === 'q') { state.q = e.target.value; $('#list').innerHTML = listHtml(parseRoute().id); }
-  if (e.target.id === 'key') store.set('apiKey', e.target.value.trim());
 });
 
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.id === 'model') store.set('model', t.value);
   if (t.id === 'speakers') store.set('speakerLabels', t.checked);
-  if (t.id === 'name') patch(t.dataset.id, { name: t.value.trim() || 'Untitled meeting' });
+  if (t.id === 'name') api.rename(t.dataset.id, t.value.trim() || 'Untitled meeting').then(merge, (err) => toast(err.api ? err.message : 'Could not rename. Check your connection.'));
 });
 
 document.addEventListener('focusout', () => {
@@ -692,31 +819,33 @@ document.addEventListener('keydown', (e) => {
 
 addEventListener('resize', () => { if (!$('#tour').hidden) showStep(tourIndex); });
 addEventListener('hashchange', onNav);
-addEventListener('online', () => { refresh(); resumePolling(); });
+addEventListener('online', async () => { await load(); refresh(); uploadPending(); resumePolling(); });
 addEventListener('offline', refresh);
 addEventListener('beforeunload', (e) => { if (rec) e.preventDefault(); });
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.installPrompt = e; refresh(); });
 addEventListener('appinstalled', () => { state.installPrompt = null; toast('Memois is installed.'); refresh(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  if (rec) keepAwake();
-  resumePolling();
+  if (rec) return keepAwake();
+  load().then(() => { refresh(); uploadPending(); resumePolling(); }); // pick up what teammates recorded meanwhile
 });
 
 // ---------- start ----------
 
 async function init() {
-  await load();
+  try { state.me = (await api.me()).email; } catch { /* offline: the outbox still works */ }
   let recovered = 0;
-  for (const r of state.recordings) {
+  for (const r of await db.all()) {
     if (r.status === 'recording' && (await seal(r, true))) recovered++;
-    else if (r.status === 'uploading') await db.put({ ...r, status: 'failed', error: 'The upload was interrupted. Try again.' });
+    // Anything else on this device (including 1.0 device-only recordings) goes to the team server; its audio is kept until it uploads.
+    else if (r.status !== 'recording' && r.status !== 'pending') await db.put({ ...r, status: 'pending', error: null });
   }
   await load();
   state.page = parseRoute().page;
   draw();
   if (recovered) toast(recovered === 1 ? 'Recovered an unfinished recording.' : `Recovered ${recovered} unfinished recordings.`);
   registerServiceWorker();
+  uploadPending();
   resumePolling();
   fetch('changelog.json').then((r) => r.json()).then((c) => { state.changelog = c; updateDot(); if (parseRoute().page === 'news') draw(); }).catch(() => {});
   if (!store.get('toured', false)) startTour();

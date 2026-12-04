@@ -1,9 +1,9 @@
 // App-shell service worker. Bump VERSION on every web release: the page then offers "Update".
-// Only the public, versioned shell is cached. Recordings stay in IndexedDB and AssemblyAI calls are never cached.
-const VERSION = '1.0.0';
+// Only the public, versioned shell is cached. The team API (api/) always goes to the network.
+const VERSION = '1.1.0';
 const CACHE = 'memois-' + VERSION;
 const SHELL = [
-  './', 'index.html', 'styles.css', 'app.js', 'db.js', 'aai.js', 'changelog.json', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'app.js', 'db.js', 'api.js', 'changelog.json', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
 ];
 
@@ -23,7 +23,8 @@ self.addEventListener('message', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith(new URL('api/', self.registration.scope).pathname)) return;
   // Shell and assets come from the same versioned cache, so HTML and JS never mix versions.
   const hit = req.mode === 'navigate' ? caches.match('index.html') : caches.match(req, { ignoreSearch: true });
   e.respondWith(hit.then((r) => r || fetch(req)));

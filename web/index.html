@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.assemblyai.com; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self'; style-src 'self'; manifest-src 'self'; worker-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self'; style-src 'self'; manifest-src 'self'; worker-src 'self'">
   <title>Memois</title>
   <meta name="description" content="Record and transcribe meetings from your phone.">
   <meta name="theme-color" content="#121214">
@@ -40,6 +40,14 @@
     <p class="rec-hint" id="rec-hint">Keep Memois open while you record. The screen stays on.</p>
     <button class="btn btn-stop" type="button" data-action="stop">Stop and save</button>
     <button class="btn btn-ghost" type="button" data-action="discard">Discard</button>
+  </section>
+
+  <section class="recorder" id="source" role="dialog" aria-modal="true" aria-labelledby="src-title" hidden>
+    <h2 id="src-title">What should Memois record?</h2>
+    <button class="btn btn-stop" type="button" data-action="record-system">Microphone + computer sound</button>
+    <p class="rec-hint">For calls in Meet, Teams or Zoom. Choose the tab or screen with the call and turn on “Share audio”.</p>
+    <button class="btn btn-ghost" type="button" data-action="record-mic">Microphone only</button>
+    <button class="btn btn-ghost" type="button" data-action="source-cancel">Cancel</button>
   </section>
 
   <div class="banner" id="update" role="status" hidden>
