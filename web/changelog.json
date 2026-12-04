@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.0.1",
+    "date": "2026-12-04",
+    "title": "The installed app opens full screen again",
+    "items": [
+      {
+        "title": "No address bar",
+        "text": "Notes installed on your phone or computer from the old memois address stays there and opens full screen, without the browser bar. Your recordings and the team's are the same on both addresses."
+      }
+    ]
+  },
+  {
     "version": "2.0.0",
     "date": "2026-12-04",
     "title": "Memois is now Notes, with live meetings and AI notes",
