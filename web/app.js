@@ -6,7 +6,7 @@ import { startLive } from './live.js';
 import { living } from './living.js';
 import { t, tn, tErr, lang, locale, setLang, translateStatic } from './i18n.js';
 
-const VERSION = '2.1.1';
+const VERSION = '2.1.2';
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');
@@ -207,7 +207,7 @@ function installCard() {
   if (!state.installPrompt && !isIOS()) return '';
   const body = state.installPrompt
     ? `<button class="btn btn-primary btn-small" type="button" data-action="install">${t('Install')}</button>`
-    : `<p class="hint">${t('In Safari, tap <strong>Share</strong> and then <strong>Add to Home Screen</strong>.')}</p>`;
+    : `<p class="hint">${t('In Safari, tap <strong>Share</strong>, <strong>View more</strong> and <strong>Add to Home Screen</strong>, with <strong>Open as Web App</strong> on.')}</p>`;
   return `<aside class="card card-accent install-card" aria-label="${t('Install Notes')}">
     <div><h2>${t('Install Notes')}</h2><p>${t('Open it from your Home Screen, full screen and offline.')}</p>${body}</div>
     <button class="icon-btn" type="button" data-action="dismiss-install" aria-label="${t('Dismiss')}">×</button>
@@ -469,7 +469,6 @@ function detailHtml(r) {
     : `<h1 class="title-static">${esc(f.name)}</h1>`;
   const sections = ['done', 'live', 'processing'].includes(f.status) || f.notes || f.local;
   return `<article class="detail">
-    <a class="back" href="#/"><span aria-hidden="true">‹</span> ${t('Recordings')}</a>
     ${title}
     <p class="meta">${own ? t('You') : esc(personName(f.owner))} · ${fmtDate(f.createdAt)} · ${fmtDur(f.durationMs)}${f.source === 'mic+system' ? ` · ${t('Mic + device sound')}` : ''} ${chip(f)}${f.recovered ? ` <span class="chip">${t('Recovered')}</span>` : ''}</p>
     ${live ? `<p class="live-banner"><span class="live" aria-hidden="true"></span>${own ? t('You are recording this meeting.') : t('{person} is recording this meeting.', { person: esc(personName(f.owner)) })} ${t('The transcript and notes update by themselves.')} <a class="btn btn-primary btn-small" href="#/live/${f.id}">${t('Open live minutes')}</a></p>` : ''}
@@ -570,7 +569,7 @@ function notifySettings() {
 function installSettings() {
   if (isStandalone()) return `<p>${t('Notes is installed on this device.')}</p>`;
   if (state.installPrompt) return `<p>${t('Open Notes from your Home Screen, full screen and offline.')}</p><button class="btn btn-primary btn-small" type="button" data-action="install">${t('Install Notes')}</button>`;
-  if (isIOS()) return `<ol class="steps"><li>${t('Open Notes in <strong>Safari</strong>.')}</li><li>${t('Tap <strong>Share</strong>.')}</li><li>${t('Tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.')}</li></ol>`;
+  if (isIOS()) return `<ol class="steps"><li>${t('Open Notes in <strong>Safari</strong>.')}</li><li>${t('Tap <strong>Share</strong> (or <strong>•••</strong> and then <strong>Share</strong>).')}</li><li>${t('Tap <strong>View more</strong> and then <strong>Add to Home Screen</strong>.')}</li><li>${t('Turn on <strong>Open as Web App</strong> and tap <strong>Add</strong>. Notes then opens full screen, without the Safari bars.')}</li></ol>`;
   return `<p>${t('Use your browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.')}</p>`;
 }
 
@@ -612,7 +611,7 @@ const GUIDES = [
   [t('Search'), `<p>${t('The search at the top looks in every recording: names, transcripts and people, with filters by person, date and status. Inside a recording, the search highlights matches in the notes and filters the transcript.')}</p>`],
   [t('Agents'), `<p>${t('Create a read-only token in <a href="#/agents">Agents</a> and give it to an agent. It can list live meetings and follow their transcript and notes as a stream.')}</p>`],
   [t('Share'), `<p>${t('<strong>Share audio, transcript and notes</strong> sends the audio file and a text file with the notes and the transcript. Where files cannot be shared, it downloads both and copies the text.')}</p>`],
-  [t('Install on your phone'), `<p>${t('<strong>iPhone and iPad:</strong> open Notes in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.')}</p>
+  [t('Install on your phone'), `<p>${t('<strong>iPhone and iPad:</strong> open Notes in Safari, tap <strong>Share</strong>, <strong>View more</strong> and <strong>Add to Home Screen</strong>, with <strong>Open as Web App</strong> on.')}</p>
     <p>${t('<strong>Android:</strong> tap <strong>Install</strong> in Notes, or open the Chrome menu and choose <strong>Install app</strong>.')}</p>
     <p>${t('<strong>Computer:</strong> in Chrome or Edge, use the install icon in the address bar.')}</p>`],
   [t('Your data and privacy'), `<p>${t('Recordings, transcripts and notes are stored on the TMF internal server, behind the TMF login, and every TMF member can see them. Audio goes to ElevenLabs to be transcribed, and the transcript to Cortex, the TMF assistant, to write the notes.')}</p>`],
@@ -636,7 +635,6 @@ function viewActa(id) {
   const pane = state.actaPane;
   const tab = (k, label) => `<button type="button" role="tab" id="acta-tab-${k}" aria-selected="${pane === k}" aria-controls="acta-${k}-pane" data-action="acta-pane" data-pane="${k}">${label}</button>`;
   return `<article class="acta" id="acta" data-id="${esc(id)}">
-    <a class="back" href="#/"><span aria-hidden="true">‹</span> ${t('Recordings')}</a>
     <header class="acta-head">
       <div class="acta-kicker"><span id="acta-state"></span><span class="acta-clock mono" id="acta-clock" data-from="${Number(r.createdAt) || Date.now()}"></span></div>
       <h1 class="acta-title" id="acta-title"></h1>
@@ -797,6 +795,7 @@ function draw() {
   attachHero();
   $('#acta-stream')?.addEventListener('scroll', (e) => { const s = e.target; if (s.scrollHeight - s.scrollTop - s.clientHeight < 80) $('#acta-latest').hidden = true; }, { passive: true });
   document.body.dataset.page = page || 'home';
+  $('#top-back').hidden = !page;
   document.querySelectorAll('[data-tab]').forEach((a) => {
     if ((a.dataset.tab === 'home' ? '' : a.dataset.tab) === tab) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -832,7 +831,15 @@ refresh.full = () => {
   try { el.setSelectionRange(keep.s, keep.e); } catch { /* not a text input */ }
 };
 
+// Where you came from, so «back» returns to the previous screen, also in the installed app (no browser buttons).
+const trail = [location.hash || '#/'];
+function onTrail() {
+  const h = location.hash || '#/';
+  if (trail.at(-2) === h) trail.pop(); else if (trail.at(-1) !== h) trail.push(h);
+}
+
 function onNav() {
+  onTrail();
   const prev = state.page;
   const { page, id } = parseRoute();
   if (prev === '') state.listScroll = scrollY;
@@ -1389,6 +1396,7 @@ function shareText(r, f) {
 // ---------- events ----------
 
 const actions = {
+  back(el, e) { e?.preventDefault(); if (trail.length > 1) history.back(); else location.hash = '#/'; },
   record: chooseSource,
   'acta-pane'(el) {
     state.actaPane = el.dataset.pane;
@@ -1560,6 +1568,39 @@ $('#news').addEventListener('close', () => { if (parseRoute().page === 'news') h
 
 addEventListener('resize', () => { if (!$('#tour').hidden) showStep(tourIndex); });
 addEventListener('hashchange', onNav);
+
+// Pull down from the top to refresh, as native apps do: the installed iPhone app has no reload button.
+(() => {
+  const ptr = $('#ptr'), PULL = 70;
+  let y0 = null, dy = 0, busy = false;
+  const scrolled = (el) => { for (; el && el !== document.body; el = el.parentElement) if (el.scrollTop > 0) return true; return scrollY > 0; };
+  addEventListener('touchstart', (e) => {
+    y0 = !busy && !rec && e.touches.length === 1 && !document.querySelector('dialog[open], .recorder:not([hidden]), :popover-open') && !scrolled(e.target) ? e.touches[0].clientY : null;
+    dy = 0;
+  }, { passive: true });
+  addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    ptr.style.setProperty('--pull', `${Math.min(dy, 120)}px`);
+    ptr.classList.toggle('is-ready', dy > PULL);
+    ptr.hidden = dy < 8;
+  }, { passive: true });
+  addEventListener('touchend', async () => {
+    if (y0 === null) return;
+    y0 = null;
+    if (dy <= PULL) { ptr.hidden = true; return; }
+    busy = true;
+    ptr.classList.add('is-busy');
+    try {
+      await Promise.all([load(), loadNotifs()]);
+      refresh();
+      navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
+    } catch { toast(t('Could not refresh. Check your connection.')); }
+    busy = false;
+    ptr.classList.remove('is-busy', 'is-ready');
+    ptr.hidden = true;
+  });
+})();
 addEventListener('online', async () => { await load(); refresh(); uploadPending(); loadNotifs(); });
 addEventListener('offline', refresh);
 addEventListener('beforeunload', (e) => { if (rec) e.preventDefault(); });
