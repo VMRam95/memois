@@ -1,10 +1,10 @@
 // App-shell service worker. Bump VERSION on every web release: the page then offers "Update".
 // Only the public, versioned shell is cached. The team API (api/) always goes to the network.
-const VERSION = '2.0.1';
+const VERSION = '2.1.0';
 const CACHE = 'notes-' + VERSION;
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'db.js', 'api.js', 'orb.js', 'player.js', 'live.js', 'pcm-worklet.js', 'changelog.json', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-64.png', 'icons/mark-128.png', 'icons/mark-512.png', 'living.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-64.png', 'icons/mark-128.png', 'icons/mark-512.png', 'living.js', 'i18n.js',
   'fonts/dm-sans-latin.woff2', 'fonts/ibm-plex-mono-400-latin.woff2', 'fonts/ibm-plex-mono-500-latin.woff2',
 ];
 

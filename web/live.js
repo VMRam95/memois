@@ -1,6 +1,7 @@
 // Live preview while recording: the recording's own audio (microphone, plus the shared tab or screen
 // when there is one) goes to ElevenLabs Scribe live over a WebSocket with a single-use token from our
 // server. Best effort: if it fails, the recording carries on and the upload still gets the full transcript.
+import { t } from './i18n.js';
 import { api } from './api.js';
 
 const URL_BASE = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
@@ -66,7 +67,7 @@ export async function startLive(ctx, input, startedAt, on) {
         console.warn('live transcription', m);
       }
     };
-    ws.onclose = () => { if (!stopped) retry('The live connection closed.'); };
+    ws.onclose = () => { if (!stopped) retry(t('The live connection closed.')); };
   }
 
   function retry(reason) {

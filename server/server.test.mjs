@@ -115,6 +115,7 @@ test('live meeting: segments, team stream, live notes, then upload, transcript a
   const n = await bell.wait();
   assert.equal(n.url, '#/live/' + ID, 'the notice opens the live minutes');
   assert.equal(n.except, 'ana@themindfactory.es', 'the person recording is not told about it');
+  assert.equal(n.person, 'Ana', 'each app words the notice in its own language');
 
   assert.equal((await post(`/recordings/${ID}/live`, 'tok-bob', { segments: [] })).status, 403, 'only the recorder sends live lines');
   const live = await json('/live', 'tok-bob');
@@ -200,8 +201,16 @@ test('release announcement reaches everyone, and the bell remembers what was see
   assert.equal(rel.version, '2.0.0');
   assert.equal(rel.url, '#/news');
   assert.ok(rel.at > bob.seenAt);
+  assert.deepEqual(bob.readIds, []);
+  await post('/notifications/seen', 'tok-bob', { id: rel.id });
+  const one = await json('/notifications', 'tok-bob');
+  assert.deepEqual(one.readIds, [rel.id], 'one notice marked as read');
+  assert.equal(one.seenAt, bob.seenAt, 'the others stay unread');
+  assert.deepEqual((await json('/notifications', 'tok-ana')).readIds, [], 'only for that person');
   await post('/notifications/seen', 'tok-bob', {});
-  assert.ok((await json('/notifications', 'tok-bob')).seenAt >= rel.at);
+  const all = await json('/notifications', 'tok-bob');
+  assert.ok(all.seenAt >= rel.at, 'mark all as read');
+  assert.deepEqual(all.readIds, []);
 });
 
 test('notification preferences, and the owner hears when a transcription fails', async () => {

@@ -36,9 +36,19 @@ live, and agents can read it with a personal read-only token.
   recording waits in the outbox.
 - **Live:** teammates get a notice and follow it at `#/live/<id>` (live minutes: transcript, speakers,
   Cortex notes refreshed every `LIVE_NOTES_MS`) over SSE.
+- **Language:** Spanish by default, English in Settings (saved per device in `localStorage 'notes.lang'`;
+  changing it reloads). `web/i18n.js` holds the Spanish texts keyed by the English ones; `t()` / `tn()` in the
+  code, `translateStatic` for `index.html`, `tErr` for server errors. `tests/i18n.test.mjs` fails on a missing
+  translation. `changelog.json` keeps each release in `es` and `en`. The server keeps English notices and
+  sends `person`/`name` with live ones so each app words them in its language.
+- **Computer layout:** one screen, no page scroll (≥900×600): the list and the detail scroll inside, the home
+  band holds the greeting and the week's figures, and the notes show the summary with key points, decisions
+  and tasks folded to a count and their first line (open on phones).
 - **List:** grouped by day, newest first, 20 per page, with who recorded. Finder: text (names, transcripts,
   notes), person, date (today, 7 days, 30 days) and status filters, remembered on the device.
 - **Notifications:** bell with SSE (`api/notifications/events`), plus system notifications when enabled.
+  Opening the bell marks nothing: each notice has a ✓, and "Mark all as read" clears the rest
+  (`seen.json` keeps `{ at, ids }` per person, so it is the same on every device).
   Release notices: `node server.mjs announce <version> "<title>" "<body>"` queues a file in
   `DATA_DIR/inbox/`; the running server drains it every 2 s and notifies everyone.
 
@@ -53,7 +63,7 @@ live, and agents can read it with a personal read-only token.
 | `GET api/recordings/<id>/events`, `GET api/live`, `GET api/live/events` | any | SSE for one recording / live list and stream |
 | `POST api/recordings/<id>/transcribe`, `…/notes` | any | retry transcript / Cortex notes |
 | `PATCH` / `DELETE api/recordings/<id>` | owner | rename / delete |
-| `GET`, `POST api/notifications/seen`, `…/events` | any | bell items / mark seen / SSE |
+| `GET api/notifications`, `POST …/seen`, `GET …/events` | any | bell items `{ seenAt, readIds, items }` / mark read: body `{ id }` for one, `{}` for all / SSE |
 | `GET`, `POST`, `DELETE api/tokens[/<id>]` | user (not agents) | personal read-only agent tokens (shown once) |
 
 Data: `DATA_DIR/recordings/<id>.json`, `DATA_DIR/audio/<id>`, `notifications.json`, `tokens.json`, `inbox/`.

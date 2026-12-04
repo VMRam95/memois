@@ -167,6 +167,8 @@ async function drainInbox() {
     await rm(file, { force: true });
   }
 }
+// Per person: everything up to `at` is read, plus the notices in `ids` read one by one (older files kept a bare time).
+const seenOf = (v) => (typeof v === 'number' ? { at: v, ids: [] } : { at: v?.at ?? 0, ids: v?.ids ?? [] });
 const forMe = (n, me) => (n.to === null || n.to === me) && n.except !== me;
 const PREFS = () => join(DATA, 'prefs.json');
 export const NOTIFY_KINDS = ['live', 'transcript', 'release'];
@@ -392,12 +394,18 @@ async function handle(req, res) {
 
   if (section === 'notifications') {
     if (!id && req.method === 'GET') {
-      const seen = (await readJson(SEEN(), {}))[me] ?? 0;
+      const seen = seenOf((await readJson(SEEN(), {}))[me]);
       const prefs = await prefsOf(me);
-      return send(res, 200, { seenAt: seen, items: (await readJson(NOTIFS(), [])).filter((n) => forMe(n, me) && prefs[n.kind] !== false).slice(0, 50) });
+      return send(res, 200, { seenAt: seen.at, readIds: seen.ids, items: (await readJson(NOTIFS(), [])).filter((n) => forMe(n, me) && prefs[n.kind] !== false).slice(0, 50) });
     }
     if (id === 'seen' && req.method === 'POST') {
-      await locked('seen', async () => { const all = await readJson(SEEN(), {}); all[me] = Date.now(); await writeJson(SEEN(), all); });
+      // {}: mark all as read. { id }: just that notice.
+      const { id: one } = (await json(req)) ?? {};
+      await locked('seen', async () => {
+        const all = await readJson(SEEN(), {}), seen = seenOf(all[me]);
+        all[me] = one ? { at: seen.at, ids: [...new Set([...seen.ids, clean(one, 64)])].slice(-300) } : { at: Date.now(), ids: [] };
+        await writeJson(SEEN(), all);
+      });
       return send(res, 200, { ok: true });
     }
     if (id === 'events' && req.method === 'GET') return subscribe(req, res, 'notifications');
@@ -440,7 +448,9 @@ async function handle(req, res) {
       await locked(id, () => save({ ...fresh(id, me, body), status: 'live', live: { segments: [], partial: '' }, liveAt: Date.now(), updatedAt: Date.now() }));
       liveIds.add(id);
       const person = me.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-      notify({ kind: 'live', except: me, title: 'Live now', body: `${person} is recording: ${clean(body.name, 120) || 'a meeting'}`, url: '#/live/' + id });
+      const name = clean(body.name, 120);
+      // person and name let each app word the notice in its own language.
+      notify({ kind: 'live', except: me, title: 'Live now', body: `${person} is recording: ${name || 'a meeting'}`, person, name, url: '#/live/' + id });
       emit(id, 'recording', view(await load(id)));
     }
     const segs = (Array.isArray(body.segments) ? body.segments : []).slice(0, 200).map((s) => ({

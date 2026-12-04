@@ -1,11 +1,12 @@
 // Client for the Notes team server (server/server.mjs), behind the TMF login. The server holds the
 // ElevenLabs team key and talks to Cortex; the browser only ever sees single-use live tokens.
+import { t, tErr } from './i18n.js';
 function failure(status, b) {
   if (status === 401) {
     location.href = b.loginUrl || `https://auth-internal.internal.themindfactory.es/login?redirect=${encodeURIComponent(location.href)}`;
-    return Object.assign(new Error('Your TMF session expired. Sign in again.'), { api: true });
+    return Object.assign(new Error(t('Your TMF session expired. Sign in again.')), { api: true });
   }
-  return Object.assign(new Error(b.error || `Server error ${status}`), { api: true, status });
+  return Object.assign(new Error(tErr(b.error) || t('Server error {status}', { status })), { api: true, status });
 }
 async function call(path, init = {}) {
   const res = await fetch('api/' + path, { credentials: 'same-origin', ...init });
@@ -44,7 +45,7 @@ export const api = {
   liveToken: () => j('live/token', { method: 'POST' }),
   live: (r, data) => j(`recordings/${r.id}/live`, body('POST', { ...meta(r), ...data })),
   notifications: () => j('notifications'),
-  seen: () => j('notifications/seen', { method: 'POST' }),
+  seen: (id) => j('notifications/seen', body('POST', id ? { id } : {})),
   tokens: () => j('tokens'),
   createToken: (name) => j('tokens', body('POST', { name })),
   revokeToken: (id) => j('tokens/' + id, { method: 'DELETE' }),
