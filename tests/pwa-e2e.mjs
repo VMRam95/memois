@@ -77,7 +77,12 @@ const web = await listen((req, res) => {
 });
 const BASE = `http://127.0.0.1:${web.address().port}/`;
 for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${apiPort}/api/me`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
-const signIn = (context, token) => context.addCookies([{ name: 'tmfint_access_token', value: token, domain: '127.0.0.1', path: '/' }]);
+// Notes opens in Spanish; these checks read the English texts unless a context asks for 'es'.
+const signIn = async (context, token, lang = 'en') => {
+  if (lang === 'en') await context.addInitScript(() => { if (!localStorage.getItem('notes.lang')) localStorage.setItem('notes.lang', '"en"'); });
+  await context.addCookies([{ name: 'tmfint_access_token', value: token, domain: '127.0.0.1', path: '/' }]);
+};
+const unread = (p) => p.evaluate(() => { const b = document.querySelector('#bell-badge'); return b.hidden ? 0 : Number(b.textContent); });
 
 // ElevenLabs Scribe live, answered in the browser: a line of the script every ~1.5 s of audio, with speakers.
 const LINES = [
@@ -120,6 +125,8 @@ const shot = async (page, name) => {
   await page.locator('#view[data-enter]').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {}); // let the entry motion end
   return page.screenshot({ path: `${OUT}/${name}.png`, animations: 'disabled' });
 };
+// A computer shows one screen: the panes scroll inside, never the page (Víctor, 2026-12-05).
+const noPageScroll = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'the page scrolls on a computer');
 const noOverflow = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow');
 const watchErrors = (p) => { p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && errors.push(m.text())); };
 const startMic = async (p) => {
@@ -277,6 +284,14 @@ await check('live minutes: teammates follow the meeting as minutes on a computer
   assert.ok(await dpage.locator('#acta-transcript-pane').isVisible() && await dpage.locator('#acta-minutes-pane').isVisible(), 'both panes on a computer');
   assert.match(await dpage.textContent('#acta-clock'), /^\d+:\d\d$/);
   await noOverflow(dpage);
+  await noPageScroll(dpage);
+  // Summary in full; tasks folded to a count and their first line, one click from the detail.
+  const tasks = dpage.locator('#acta-minutes details[data-fold=tasks]');
+  await tasks.locator('.fold-peek', { hasText: 'Desplegar Notes' }).waitFor();
+  assert.equal(await tasks.getAttribute('open'), null, 'folded on a computer');
+  assert.equal(await tasks.locator('.fold-count').textContent(), '1');
+  await tasks.locator('summary').click();
+  await tasks.locator('.tasks li', { hasText: 'Desplegar Notes' }).waitFor();
   await shot(dpage, '11a-live-minutes-desktop');
   // The recording's live banner links here too.
   await dpage.locator('#acta-meta a', { hasText: 'Open the recording' }).click();
@@ -459,11 +474,13 @@ await check('unfinished recording is recovered after a crash', async () => {
 
 await check('release notice: every user gets it in the bell and it opens What’s new', async () => {
   await dpage.goto(BASE + '#/');
-  const before = Number(await dpage.textContent('#bell-badge')) || 0;
+  await dpage.waitForTimeout(500);
+  const before = await unread(dpage);
   execFileSync(process.execPath, [SERVER, 'announce', '2.0.0', 'Notes 2.0 is here', 'Memois is now Notes: live transcripts, AI notes and tasks.'], { env: ENV });
   // The CLI is another process: the open app gets the notice pushed to the bell without reloading.
-  await dpage.waitForFunction((n) => Number(document.querySelector('#bell-badge').textContent) > n, before, { timeout: 10000 });
+  await dpage.waitForFunction((n) => !document.querySelector('#bell-badge').hidden && Number(document.querySelector('#bell-badge').textContent) > n, before, { timeout: 10000 });
   await dpage.click('#bell');
+  assert.equal(await unread(dpage), before + 1, 'opening the bell does not mark anything as read');
   await dpage.locator('#bell-panel .notif-release', { hasText: 'Notes 2.0 is here' }).waitFor();
   await dpage.waitForTimeout(300);
   await shot(dpage, '23-bell-desktop');
@@ -472,7 +489,66 @@ await check('release notice: every user gets it in the bell and it opens What’
   await dpage.waitForTimeout(400);
   await shot(dpage, '24-news-desktop');
   await dpage.keyboard.press('Escape');
+  await dpage.waitForFunction((n) => (document.querySelector('#bell-badge').hidden ? 0 : Number(document.querySelector('#bell-badge').textContent)) === n, before);
+});
+
+await check('bell: mark one notice as read, then all of them, on every device', async () => {
+  const before = await unread(dpage);
+  execFileSync(process.execPath, [SERVER, 'announce', '2.0.1', 'Notes 2.0.1', 'Full screen again.'], { env: ENV });
+  await dpage.waitForFunction((n) => !document.querySelector('#bell-badge').hidden && Number(document.querySelector('#bell-badge').textContent) === n + 1, before, { timeout: 10000 });
+  await dpage.click('#bell');
+  const row = dpage.locator('#bell-panel .notif-row', { hasText: 'Notes 2.0.1' });
+  await row.locator('.notif.is-unread').waitFor();
+  await dpage.waitForTimeout(300);
+  await shot(dpage, '25-bell-unread-desktop');
+  await row.getByRole('button', { name: 'Mark as read' }).click();
+  await row.locator('.notif:not(.is-unread)').waitFor();
+  assert.equal(await row.locator('.notif-read').count(), 0, 'a read notice has no ✓');
+  assert.equal(await unread(dpage), before);
+  if (before) {
+    await dpage.getByRole('button', { name: 'Mark all as read' }).click();
+    await dpage.locator('#bell-panel .notif.is-unread').first().waitFor({ state: 'detached' });
+  }
   await dpage.locator('#bell-badge').waitFor({ state: 'hidden' });
+  assert.ok(await dpage.locator('#bell-all').isHidden(), 'nothing left to mark');
+  await shot(dpage, '26-bell-read-desktop');
+  await dpage.reload();
+  await dpage.waitForTimeout(800);
+  assert.equal(await unread(dpage), 0, 'saved on the server, not just on screen');
+});
+
+await check('Spanish by default, English one tap away, and the bell speaks Spanish', async () => {
+  const es = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+  await signIn(es, 'tok-victor', 'es');
+  const p = await es.newPage();
+  watchErrors(p);
+  await p.goto(BASE);
+  await p.locator('#tour').waitFor();
+  assert.equal(await p.textContent('#tour-title'), 'Grabar');
+  assert.match(await p.textContent('#tour-step'), /^1 de \d$/);
+  await p.keyboard.press('Escape');
+  assert.equal(await p.getAttribute('html', 'lang'), 'es');
+  await p.locator('#h-list', { hasText: 'Grabaciones' }).waitFor();
+  await p.locator('.results', { hasText: /grabaciones/ }).waitFor({ timeout: 15000 });
+  await noOverflow(p);
+  await shot(p, '40-home-es-mobile');
+  // Víctor has not read the release notices: they come from the Spanish release notes.
+  await p.click('#bell');
+  await p.locator('#bell-panel .notif-release', { hasText: 'Memois ahora es Notes' }).waitFor();
+  await p.getByRole('button', { name: 'Marcar todo como leído' }).waitFor();
+  assert.ok(await p.getByRole('button', { name: 'Marcar como leído' }).count() >= 1);
+  await p.waitForTimeout(300);
+  await shot(p, '41-bell-es-mobile');
+  await p.keyboard.press('Escape');
+  await p.goto(BASE + '#/settings');
+  await p.locator('h1', { hasText: 'Ajustes' }).waitFor();
+  await p.selectOption('#lang', 'en');
+  await p.locator('h1', { hasText: 'Settings' }).waitFor({ timeout: 10000 });
+  assert.equal(await p.getAttribute('html', 'lang'), 'en');
+  await p.selectOption('#lang', 'es');
+  await p.locator('h1', { hasText: 'Ajustes' }).waitFor({ timeout: 10000 });
+  await shot(p, '42-settings-es-mobile');
+  await es.close();
 });
 
 await check('update banner appears for a new service worker', async () => {
@@ -504,6 +580,7 @@ await check('desktop: teammate view is read-only, split view, source choice and 
   await dpage.locator('.note-block', { hasText: 'acordó desplegarlo' }).waitFor();
   assert.equal(await dpage.locator('#name').count(), 0, 'read-only title');
   assert.equal(await dpage.getByRole('button', { name: 'Delete' }).count(), 0, 'no delete');
+  await noPageScroll(dpage);
   await shot(dpage, '26-split-desktop');
   await dpage.click('#record-fab');
   await dpage.locator('#source').waitFor();
@@ -537,6 +614,7 @@ await check('finder: a long history comes newest first, by day, twenty to a page
   assert.ok(await dpage.locator('.day').count() > 3, 'grouped by day');
   await dpage.locator('.hero').waitFor();
   await noOverflow(dpage);
+  await noPageScroll(dpage);
   await shot(dpage, '30-home-desktop');
   await dpage.getByRole('button', { name: 'Older' }).click();
   await dpage.locator('.results', { hasText: 'page 2 of 2' }).waitFor();

@@ -4,8 +4,9 @@ import { orb } from './orb.js';
 import { createPlayer } from './player.js';
 import { startLive } from './live.js';
 import { living } from './living.js';
+import { t, tn, tErr, lang, locale, setLang, translateStatic } from './i18n.js';
 
-const VERSION = '2.0.1';
+const VERSION = '2.1.0';
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');
@@ -46,12 +47,12 @@ const fmtDur = (ms) => {
   return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
 };
 const fmtSpan = (ms) => { const m = Math.round((ms || 0) / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
-const fmtTime = (t) => new Date(t).toLocaleTimeString(undefined, { timeStyle: 'short' });
-const fmtDate = (t) => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const fmtTime = (t) => new Date(t).toLocaleTimeString(locale, { timeStyle: 'short' });
+const fmtDate = (t) => new Date(t).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 const mb = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB`);
 const ago = (t) => {
   const s = Math.round((Date.now() - t) / 1000);
-  const f = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const f = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
   return s < 60 ? f.format(-s, 'second') : s < 3600 ? f.format(-Math.round(s / 60), 'minute') : s < 86400 ? f.format(-Math.round(s / 3600), 'hour') : fmtDate(t);
 };
 const fmtMime = (m = '') => {
@@ -60,7 +61,7 @@ const fmtMime = (m = '') => {
   const codec = /codecs=([\w.]+)/.exec(codecs ?? '')?.[1];
   return codec ? `${kind} · ${codec === 'opus' ? 'Opus' : codec}` : kind;
 };
-const langName = (code) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code; } catch { return code; } };
+const langName = (code) => { try { return new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? code; } catch { return code; } };
 const MODEL_NAMES = { scribe_v3: 'ElevenLabs Scribe v3', scribe_v2: 'ElevenLabs Scribe v2', 'universal-3-5-pro': 'AssemblyAI Universal-3.5 Pro', 'universal-2': 'AssemblyAI Universal-2' };
 
 // Highlights q inside text (case-insensitive); everything else escaped.
@@ -81,15 +82,15 @@ const snippet = (text, q) => {
 };
 
 const STATUS = {
-  live: ['Live', 'live'],
-  interrupted: ['Interrupted', 'warn'],
-  recording: ['Recording', 'live'],
-  pending: ['Waiting to upload', 'warn'],
-  uploading: ['Uploading…', 'busy'],
-  uploaded: ['Not transcribed', ''],
-  processing: ['Transcribing…', 'busy'],
-  done: ['Transcribed', 'ok'],
-  failed: ['Failed', 'err'],
+  live: [t('Live'), 'live'],
+  interrupted: [t('Interrupted'), 'warn'],
+  recording: [t('Recording'), 'live'],
+  pending: [t('Waiting to upload'), 'warn'],
+  uploading: [t('Uploading…'), 'busy'],
+  uploaded: [t('Not transcribed'), ''],
+  processing: [t('Transcribing…'), 'busy'],
+  done: [t('Transcribed'), 'ok'],
+  failed: [t('Failed'), 'err'],
 };
 const ic = (name, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const chip = (r) => {
@@ -188,7 +189,7 @@ async function uploadLocal(id) {
     await merge(saved);
     moveHost();
   } catch (err) {
-    await patch(id, { status: 'pending', error: err.api ? err.message : 'Upload failed. Notes retries when you are back online.' });
+    await patch(id, { status: 'pending', error: err.api ? err.message : t('Upload failed. Notes retries when you are back online.') });
   } finally {
     uploading.delete(id);
     delete state.upPct[id];
@@ -205,11 +206,11 @@ function installCard() {
   if (isStandalone() || store.get('installDismissed', false) || !state.recordings.length) return '';
   if (!state.installPrompt && !isIOS()) return '';
   const body = state.installPrompt
-    ? '<button class="btn btn-primary btn-small" type="button" data-action="install">Install</button>'
-    : '<p class="hint">In Safari, tap <strong>Share</strong> and then <strong>Add to Home Screen</strong>.</p>';
-  return `<aside class="card card-accent install-card" aria-label="Install Notes">
-    <div><h2>Install Notes</h2><p>Open it from your Home Screen, full screen and offline.</p>${body}</div>
-    <button class="icon-btn" type="button" data-action="dismiss-install" aria-label="Dismiss">×</button>
+    ? `<button class="btn btn-primary btn-small" type="button" data-action="install">${t('Install')}</button>`
+    : `<p class="hint">${t('In Safari, tap <strong>Share</strong> and then <strong>Add to Home Screen</strong>.')}</p>`;
+  return `<aside class="card card-accent install-card" aria-label="${t('Install Notes')}">
+    <div><h2>${t('Install Notes')}</h2><p>${t('Open it from your Home Screen, full screen and offline.')}</p>${body}</div>
+    <button class="icon-btn" type="button" data-action="dismiss-install" aria-label="${t('Dismiss')}">×</button>
   </aside>`;
 }
 
@@ -248,11 +249,11 @@ function filtered() {
     && has(searchable(r), q));
 }
 
-function dayLabel(t) {
-  const today = dayStart(Date.now()), d = dayStart(t);
-  if (d === today) return 'Today';
-  if (d === today - 86400000) return 'Yesterday';
-  return new Date(t).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', ...(new Date(t).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+function dayLabel(ms) {
+  const today = dayStart(Date.now()), d = dayStart(ms);
+  if (d === today) return t('Today');
+  if (d === today - 86400000) return t('Yesterday');
+  return new Date(ms).toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', ...(new Date(ms).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
 }
 
 function rowHtml(r, activeId, q) {
@@ -261,16 +262,16 @@ function rowHtml(r, activeId, q) {
   return `<li><a class="item${r.id === activeId ? ' is-active' : ''}${r.status === 'live' ? ' is-live' : ''}" href="#/r/${r.id}"${r.id === activeId ? ' aria-current="page"' : ''}>
     <time class="item-time" datetime="${new Date(r.createdAt).toISOString()}">${fmtTime(r.createdAt)}</time>
     <span class="item-main"><span class="item-name">${hl(r.name, q)}</span>
-      <span class="item-meta"><span class="avatar avatar-xs" aria-hidden="true">${esc(initials(who))}</span><span class="item-who">${hl(personName(who), q)}</span>${who === state.me ? '<span class="you">you</span>' : ''}<span>${fmtDur(r.durationMs)}</span>${r.speakers?.length ? `<span class="item-extra">${r.speakers.length} speaker${r.speakers.length > 1 ? 's' : ''}</span>` : ''}${r.source === 'mic+system' ? '<span class="item-extra">Mic + device</span>' : ''}</span>
+      <span class="item-meta"><span class="avatar avatar-xs" aria-hidden="true">${esc(initials(who))}</span><span class="item-who">${hl(personName(who), q)}</span>${who === state.me ? `<span class="you">${t('you')}</span>` : ''}<span>${fmtDur(r.durationMs)}</span>${r.speakers?.length ? `<span class="item-extra">${tn(r.speakers.length, '{n} speaker', '{n} speakers')}</span>` : ''}${r.source === 'mic+system' ? `<span class="item-extra">${t('Mic + device')}</span>` : ''}</span>
       ${snip ? `<span class="item-snip">${hl(snip, q)}</span>` : ''}</span>${chip(r)}</a></li>`;
 }
 
 function liveNowHtml() {
   const lives = state.recordings.filter((r) => r.status === 'live' && !r.local);
-  return lives.length ? `<section class="live-now" aria-labelledby="h-live-now"><h2 class="group-title" id="h-live-now"><i class="live" aria-hidden="true"></i>Live now</h2>
+  return lives.length ? `<section class="live-now" aria-labelledby="h-live-now"><h2 class="group-title" id="h-live-now"><i class="live" aria-hidden="true"></i>${t('Live now')}</h2>
     <ul class="list">${lives.map((r) => `<li><a class="live-link" href="#/live/${r.id}"><span class="live-pulse" aria-hidden="true"></span>
-      <span class="live-link-text"><strong>${esc(r.name)}</strong><span class="item-meta">${mine(r) ? 'You' : esc(personName(r.owner))} · since ${fmtTime(r.createdAt)}${r.speakers?.length ? ` · ${r.speakers.length} speaker${r.speakers.length > 1 ? 's' : ''}` : ''}</span></span>
-      <span class="live-cta">Live minutes <span aria-hidden="true">›</span></span></a></li>`).join('')}</ul></section>` : '';
+      <span class="live-link-text"><strong>${esc(r.name)}</strong><span class="item-meta">${mine(r) ? t('You') : esc(personName(r.owner))} · ${t('since {time}', { time: fmtTime(r.createdAt) })}${r.speakers?.length ? ` · ${tn(r.speakers.length, '{n} speaker', '{n} speakers')}` : ''}</span></span>
+      <span class="live-cta">${t('Live minutes')} <span aria-hidden="true">›</span></span></a></li>`).join('')}</ul></section>` : '';
 }
 
 function finderHtml() {
@@ -278,36 +279,36 @@ function finderHtml() {
   const sel = (id, label, value, opts) => `<label class="filter${value ? ' is-set' : ''}"><span class="sr-only">${label}</span><select id="${id}" data-filter="${id.slice(2)}">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
   const { who, when, status } = state.f;
   return `<div class="finder" data-tour="search">
-    <div class="field">${ic('search')}<label class="sr-only" for="q">Search all recordings</label>
-      <input id="q" type="search" placeholder="Search names, transcripts and people" value="${esc(state.q)}" autocomplete="off" enterkeyhint="search"></div>
-    <div class="filters" role="group" aria-label="Filters">
-      ${sel('f-who', 'Person', who, [['', 'Everyone'], ...people.map((p) => [p, p === state.me ? 'You' : personName(p)])])}
-      ${sel('f-when', 'Date', when, [['', 'Any date'], ['today', 'Today'], ['week', 'Last 7 days'], ['month', 'Last 30 days']])}
-      ${sel('f-status', 'Status', status, [['', 'Any status'], ['live', 'Live'], ['done', 'Transcribed'], ['progress', 'In progress'], ['attention', 'Needs attention']])}
-      <button class="filter-clear" type="button" data-action="clear-filters"${who || when || status || state.q ? '' : ' hidden'}>Clear</button>
+    <div class="field">${ic('search')}<label class="sr-only" for="q">${t('Search all recordings')}</label>
+      <input id="q" type="search" placeholder="${t('Search names, transcripts and people')}" value="${esc(state.q)}" autocomplete="off" enterkeyhint="search"></div>
+    <div class="filters" role="group" aria-label="${t('Filters')}">
+      ${sel('f-who', t('Person'), who, [['', t('Everyone')], ...people.map((p) => [p, p === state.me ? t('You') : personName(p)])])}
+      ${sel('f-when', t('Date'), when, [['', t('Any date')], ['today', t('Today')], ['week', t('Last 7 days')], ['month', t('Last 30 days')]])}
+      ${sel('f-status', t('Status'), status, [['', t('Any status')], ['live', t('Live')], ['done', t('Transcribed')], ['progress', t('In progress')], ['attention', t('Needs attention')]])}
+      <button class="filter-clear" type="button" data-action="clear-filters"${who || when || status || state.q ? '' : ' hidden'}>${t('Clear')}</button>
     </div></div>`;
 }
 
 function listHtml(activeId) {
   if (!state.recordings.length) {
-    return `<div class="empty"><h2>No recordings yet</h2><p>Tap the red orb to record your first meeting. The whole TMF team sees it live and finds it here by date.</p><a class="btn btn-ghost btn-small" href="#/help">How it works</a></div>`;
+    return `<div class="empty"><h2>${t('No recordings yet')}</h2><p>${t('Tap the red orb to record your first meeting. The whole TMF team sees it live and finds it here by date.')}</p><a class="btn btn-ghost btn-small" href="#/help">${t('How it works')}</a></div>`;
   }
   const q = state.q.trim();
   const items = filtered();
   const pages = Math.max(1, Math.ceil(items.length / PAGE));
   state.pg = Math.min(Math.max(1, state.pg), pages);
   const page = items.slice((state.pg - 1) * PAGE, state.pg * PAGE);
-  const count = `<p class="results" aria-live="polite">${items.length} recording${items.length === 1 ? '' : 's'}${pages > 1 ? ` · page ${state.pg} of ${pages}` : ''}</p>`;
-  if (!items.length) return `${count}<p class="empty-small">Nothing matches${q ? ` “${esc(q)}”` : ''} with these filters.</p>`;
+  const count = `<p class="results" aria-live="polite">${tn(items.length, '{n} recording', '{n} recordings')}${pages > 1 ? ` · ${t('page {pg} of {pages}', { pg: state.pg, pages })}` : ''}</p>`;
+  if (!items.length) return `${count}<p class="empty-small">${q ? t('Nothing matches “{q}” with these filters.', { q: esc(q) }) : t('Nothing matches with these filters.')}</p>`;
   // Newest first, one compact panel per day.
   const days = new Map();
   for (const r of page) { const k = dayStart(r.createdAt); if (!days.has(k)) days.set(k, []); days.get(k).push(r); }
   const groups = [...days].map(([k, list]) => `<section class="day" aria-labelledby="d-${k}"><h2 class="group-title" id="d-${k}">${esc(dayLabel(k))} <span class="muted">${list.length}</span></h2>
     <ul class="rows">${list.map((r) => rowHtml(r, activeId, q)).join('')}</ul></section>`).join('');
-  const pager = pages > 1 ? `<nav class="pager" aria-label="Pages">
-    <button class="btn btn-ghost btn-small" type="button" data-action="page" data-pg="${state.pg - 1}"${state.pg === 1 ? ' disabled' : ''}><span aria-hidden="true">‹</span> Newer</button>
+  const pager = pages > 1 ? `<nav class="pager" aria-label="${t('Pages')}">
+    <button class="btn btn-ghost btn-small" type="button" data-action="page" data-pg="${state.pg - 1}"${state.pg === 1 ? ' disabled' : ''}><span aria-hidden="true">‹</span> ${t('Newer')}</button>
     <span class="mono">${state.pg} / ${pages}</span>
-    <button class="btn btn-ghost btn-small" type="button" data-action="page" data-pg="${state.pg + 1}"${state.pg === pages ? ' disabled' : ''}>Older <span aria-hidden="true">›</span></button></nav>` : '';
+    <button class="btn btn-ghost btn-small" type="button" data-action="page" data-pg="${state.pg + 1}"${state.pg === pages ? ' disabled' : ''}>${t('Older')} <span aria-hidden="true">›</span></button></nav>` : '';
   return count + groups + pager;
 }
 
@@ -316,44 +317,44 @@ function listHtml(activeId) {
 function heroHtml() {
   const now = new Date();
   const h = now.getHours();
-  const first = personName(state.me).split(' ')[0] || 'there';
-  const greet = `${h < 12 ? 'Good morning' : h < 20 ? 'Good afternoon' : 'Good evening'}, ${first}`;
+  const first = personName(state.me).split(' ')[0] || t('there');
+  const greet = `${h < 12 ? t('Good morning') : h < 20 ? t('Good afternoon') : t('Good evening')}, ${first}`;
   const today = state.recordings.filter((r) => r.createdAt >= dayStart(Date.now()));
   const live = state.recordings.filter((r) => r.status === 'live' && !r.local);
   const weekMs = state.recordings.filter((r) => r.createdAt >= dayStart(Date.now()) - 6 * 86400000).reduce((a, r) => a + (r.durationMs || 0), 0);
-  const lede = live.length ? `<strong>${live.length === 1 ? 'A meeting is' : `${live.length} meetings are`} live now.</strong> Follow the live minutes or start your own.`
-    : today.length ? `<strong>${today.length} meeting${today.length > 1 ? 's' : ''}</strong> recorded today by the team.` : 'Nothing recorded yet today. Tap the orb when the meeting starts.';
+  const lede = live.length ? `<strong>${tn(live.length, 'A meeting is live now.', '{n} meetings are live now.')}</strong> ${t('Follow the live minutes or start your own.')}`
+    : today.length ? `<strong>${tn(today.length, '{n} meeting', '{n} meetings')}</strong> ${t('recorded today by the team.')}` : t('Nothing recorded yet today. Tap the orb when the meeting starts.');
   const fig = (label, value) => `<div class="figure"><span class="figure-label">${label}</span><strong class="figure-value">${value}</strong></div>`;
   return `<section class="hero" aria-labelledby="hero-h">
     <div id="hero-field"></div>
     <div class="hero-copy">
-      <p class="hero-date mono">${esc(now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
+      <p class="hero-date mono">${esc(now.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
       <h1 id="hero-h">${esc(greet).split(' ').map((w) => `<span class="word">${w} </span>`).join('')}</h1>
       <p class="hero-lede">${lede}</p>
       <div class="hero-actions">
-        <button class="btn btn-primary" type="button" data-action="record"><span class="rec-dot" aria-hidden="true"></span>Record a meeting</button>
-        ${live.length ? `<a class="btn btn-ghost" href="#/live/${live[0].id}">Follow live <span aria-hidden="true">→</span></a>` : '<button class="btn btn-ghost" type="button" data-action="focus-search">Search</button>'}
+        <button class="btn btn-primary" type="button" data-action="record"><span class="rec-dot" aria-hidden="true"></span>${t('Record a meeting')}</button>
+        ${live.length ? `<a class="btn btn-ghost" href="#/live/${live[0].id}">${t('Follow live')} <span aria-hidden="true">→</span></a>` : `<button class="btn btn-ghost" type="button" data-action="focus-search">${t('Search')}</button>`}
       </div>
     </div>
+    <div class="pulse" aria-label="${t('This week')}">${fig(t('Today'), today.length)}${fig(t('Live now'), live.length)}${fig(t('Recorded in 7 days'), fmtSpan(weekMs))}</div>
     <img class="hero-mark" src="icons/mark-512.png" alt="" width="200" height="200">
-  </section>
-  <div class="pulse" aria-label="This week">${fig('Today', today.length)}${fig('Live now', live.length)}${fig('Recorded in 7 days', fmtSpan(weekMs))}</div>`;
+  </section>`;
 }
 
 // ---------- detail ----------
 
 function notifyOffer(r) {
   if (r.status !== 'processing' || !mine(r)) return '';
-  if (!canNotify()) return isIOS() && !isStandalone() ? '<p class="hint">Install Notes on your Home Screen to get a notification when transcripts are ready.</p>' : '';
+  if (!canNotify()) return isIOS() && !isStandalone() ? `<p class="hint">${t('Install Notes on your Home Screen to get a notification when transcripts are ready.')}</p>` : '';
   if (Notification.permission !== 'default' || store.get('notifyAsked', false)) return '';
-  return `<aside class="card card-accent"><p>Want a notification when the transcript and notes are ready?</p>
-    <div class="row"><button class="btn btn-primary btn-small" type="button" data-action="notify-on">Notify me</button>
-    <button class="btn btn-ghost btn-small" type="button" data-action="notify-no">No thanks</button></div></aside>`;
+  return `<aside class="card card-accent"><p>${t('Want a notification when the transcript and notes are ready?')}</p>
+    <div class="row"><button class="btn btn-primary btn-small" type="button" data-action="notify-on">${t('Notify me')}</button>
+    <button class="btn btn-ghost btn-small" type="button" data-action="notify-no">${t('No thanks')}</button></div></aside>`;
 }
 
 const speakerClass = (s) => 'spk-' + ((String(s ?? 'A').charCodeAt(0) || 0) % 5);
 // "Speaker A", or the name the person gave when they introduced themself ("yo soy Laura"; the server finds it).
-const spkName = (f, s) => f.speakerNames?.[s] ?? (s ? `Speaker ${s}` : 'Speaker');
+const spkName = (f, s) => f.speakerNames?.[s] ?? (s ? t('Speaker {s}', { s }) : t('Speaker'));
 
 // Where a quote was said, so a decision or task can play its moment (as Matrix does with its sources).
 function quoteAt(parts, quote) {
@@ -364,75 +365,84 @@ function quoteAt(parts, quote) {
 }
 const listen = (parts, quote, canSeek) => {
   const at = canSeek ? quoteAt(parts, quote) : null;
-  return at === null ? '' : `<button class="ts" type="button" data-action="seek" data-ms="${at}" aria-label="Listen from ${fmtDur(at)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>${fmtDur(at)}</button>`;
+  return at === null ? '' : `<button class="ts" type="button" data-action="seek" data-ms="${at}" aria-label="${t('Listen from {time}', { time: fmtDur(at) })}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>${fmtDur(at)}</button>`;
 };
 
+// On a computer the notes show the summary and fold the rest to a count and its first line (Víctor, 2026-12-05);
+// phones keep them open. What someone opens or closes stays so while the live notes refresh.
+const folds = {};
+const wide = () => matchMedia('(min-width: 900px)').matches;
+document.addEventListener('toggle', (e) => { if (e.target.dataset?.fold) folds[e.target.dataset.fold] = e.target.open; }, true);
 function notesBody(n, parts, canSeek, q) {
   const block = (title, body, icon = '') => `<section class="note-block"><h3>${icon && ic(icon)}${title}</h3>${body}</section>`;
-  return `${block('Summary', `<p>${hl(n.summary, q) || '<span class="muted">Nothing to summarise yet.</span>'}</p>`)}
-    ${n.keyPoints.length ? block('Key points', `<ul class="points">${n.keyPoints.map((k) => `<li>${hl(k, q)}</li>`).join('')}</ul>`) : ''}
-    ${n.decisions.length ? block('Decisions', `<ul class="points points-decision">${n.decisions.map((d) => `<li>${hl(d.text, q)} ${listen(parts, d.quote, canSeek)}</li>`).join('')}</ul>`) : ''}
-    ${block('Tasks', n.tasks.length ? `<ul class="tasks">${n.tasks.map((t) => `<li><span class="task-box" aria-hidden="true"></span><div><p>${hl(t.title, q)}</p>
-      <p class="task-meta">${t.owner ? `<span class="chip">${esc(t.owner)}</span>` : '<span class="chip chip-quiet">No owner said</span>'}${t.due ? ` <span class="chip chip-warn">Due ${esc(new Date(t.due + 'T12:00').toLocaleDateString(undefined, { dateStyle: 'medium' }))}</span>` : ''} ${listen(parts, t.quote, canSeek)}</p></div></li>`).join('')}</ul>`
-      : '<p class="muted">No tasks were found.</p>', 'tasks')}`;
+  const fold = (key, title, items, peek, body, icon = '') => {
+    const open = (q && body.includes('<mark>')) || (folds[key] ?? !wide());
+    return `<details class="note-block note-fold" data-fold="${key}"${open ? ' open' : ''}><summary><h3>${icon && ic(icon)}${title}<span class="fold-count">${items.length}</span></h3><span class="fold-peek">${esc(peek(items[0]))}</span></summary>${body}</details>`;
+  };
+  return `${block(t('Summary'), `<p>${hl(n.summary, q) || `<span class="muted">${t('Nothing to summarise yet.')}</span>`}</p>`)}
+    ${n.keyPoints.length ? fold('points', t('Key points'), n.keyPoints, (k) => k, `<ul class="points">${n.keyPoints.map((k) => `<li>${hl(k, q)}</li>`).join('')}</ul>`) : ''}
+    ${n.decisions.length ? fold('decisions', t('Decisions'), n.decisions, (d) => d.text, `<ul class="points points-decision">${n.decisions.map((d) => `<li>${hl(d.text, q)} ${listen(parts, d.quote, canSeek)}</li>`).join('')}</ul>`) : ''}
+    ${n.tasks.length ? fold('tasks', t('Tasks'), n.tasks, (k) => k.title, `<ul class="tasks">${n.tasks.map((k) => `<li><span class="task-box" aria-hidden="true"></span><div><p>${hl(k.title, q)}</p>
+      <p class="task-meta">${k.owner ? `<span class="chip">${esc(k.owner)}</span>` : `<span class="chip chip-quiet">${t('No owner said')}</span>`}${k.due ? ` <span class="chip chip-warn">${t('Due {date}', { date: esc(new Date(k.due + 'T12:00').toLocaleDateString(locale, { dateStyle: 'medium' })) })}</span>` : ''} ${listen(parts, k.quote, canSeek)}</p></div></li>`).join('')}</ul>`, 'tasks')
+      : block(t('Tasks'), `<p class="muted">${t('No tasks were found.')}</p>`, 'tasks')}`;
 }
 
 function notesHtml(f, parts, q) {
   const live = f.status === 'live';
   if (f.notes) {
     const head = f.notes.kind === 'live'
-      ? `<p class="notes-meta"><span class="chip chip-live"><i class="live" aria-hidden="true"></i>Live notes</span> updated ${ago(f.notes.at)} · Cortex refreshes them every minute${live ? '' : '. The final notes come with the transcript.'}</p>`
+      ? `<p class="notes-meta"><span class="chip chip-live"><i class="live" aria-hidden="true"></i>${t('Live notes')}</span> ${t('updated {ago}', { ago: ago(f.notes.at) })} · ${live ? t('Cortex refreshes them every minute') : t('Cortex refreshed them every minute. The final notes come with the transcript.')}</p>`
       : `<p class="notes-meta"><span class="chip chip-ok">Cortex</span> ${esc(f.notes.model)} · ${fmtDate(f.notes.at)}</p>`;
-    const busy = f.notesStatus === 'processing' ? '<p class="muted"><span class="spinner" aria-hidden="true"></span> Cortex is rewriting the notes from the full transcript…</p>' : '';
-    const retry = f.status === 'done' && f.notesStatus !== 'processing' ? `<button class="btn btn-ghost btn-small" type="button" data-action="notes" data-id="${f.id}">Rewrite the notes</button>` : '';
+    const busy = f.notesStatus === 'processing' ? `<p class="muted"><span class="spinner" aria-hidden="true"></span> ${t('Cortex is rewriting the notes from the full transcript…')}</p>` : '';
+    const retry = f.status === 'done' && f.notesStatus !== 'processing' ? `<button class="btn btn-ghost btn-small" type="button" data-action="notes" data-id="${f.id}">${t('Rewrite the notes')}</button>` : '';
     return `${head}${busy}${notesBody(f.notes, parts, !live && !f.local, q)}${retry}`;
   }
-  if (!state.notesEnabled) return '<p class="muted">AI notes are not set up on the server.</p>';
-  if (f.notesStatus === 'failed') return `<p class="error" role="alert">Cortex could not write the notes: ${esc(f.notesError ?? 'unknown error')}</p><button class="btn btn-primary btn-small" type="button" data-action="notes" data-id="${f.id}">Try again</button>`;
-  if (live) return '<p class="muted"><span class="spinner" aria-hidden="true"></span> Live notes appear after the first minute of conversation and refresh every minute.</p>';
-  if (f.status === 'done') return `<p class="muted"><span class="spinner" aria-hidden="true"></span> Cortex is writing the summary, key points and tasks…</p>`;
-  return '<p class="muted">The notes are written by Cortex once the recording is transcribed.</p>';
+  if (!state.notesEnabled) return `<p class="muted">${t('AI notes are not set up on the server.')}</p>`;
+  if (f.notesStatus === 'failed') return `<p class="error" role="alert">${t('Cortex could not write the notes: {why}', { why: esc(tErr(f.notesError) ?? t('unknown error')) })}</p><button class="btn btn-primary btn-small" type="button" data-action="notes" data-id="${f.id}">${t('Try again')}</button>`;
+  if (live) return `<p class="muted"><span class="spinner" aria-hidden="true"></span> ${t('Live notes appear after the first minute of conversation and refresh every minute.')}</p>`;
+  if (f.status === 'done') return `<p class="muted"><span class="spinner" aria-hidden="true"></span> ${t('Cortex is writing the summary, key points and tasks…')}</p>`;
+  return `<p class="muted">${t('The notes are written by Cortex once the recording is transcribed.')}</p>`;
 }
 
 function transcriptHtml(f, parts, q) {
   const live = f.status === 'live';
   const canSeek = !live && !f.local;
   const shown = q ? parts.filter((p) => has(p.text, q)) : parts;
-  const partial = live && f.live?.partial ? `<li class="is-partial"><p class="spk">Now</p><p>${esc(f.live.partial)}</p></li>` : '';
+  const partial = live && f.live?.partial ? `<li class="is-partial"><p class="spk">${t('Now')}</p><p>${esc(f.live.partial)}</p></li>` : '';
   if (!parts.length && !partial) {
-    return f.status === 'done' ? `<p>${hl(f.transcript?.text, q) || '<span class="muted">No speech was detected.</span>'}</p>`
-      : live ? '<p class="muted">Waiting for the first words…</p>' : '';
+    return f.status === 'done' ? `<p>${hl(f.transcript?.text, q) || `<span class="muted">${t('No speech was detected.')}</span>`}</p>`
+      : live ? `<p class="muted">${t('Waiting for the first words…')}</p>` : '';
   }
-  if (q && !shown.length) return `<p class="empty-small">“${esc(q)}” is not in the transcript.</p>`;
-  return `${q ? `<p class="muted">${shown.length} of ${parts.length} lines mention “${esc(q)}”.</p>` : ''}<ol class="utterances${live ? ' is-live' : ''}">${shown.map((u) => `<li data-start="${u.start ?? 0}">
-    <p class="spk ${speakerClass(u.speaker)}">${esc(spkName(f, u.speaker))} ${canSeek ? `<button class="ts" type="button" data-action="seek" data-ms="${u.start ?? 0}" aria-label="Play from ${fmtDur(u.start)}">${fmtDur(u.start)}</button>` : `<time>${fmtDur(u.start)}</time>`}</p>
+  if (q && !shown.length) return `<p class="empty-small">${t('“{q}” is not in the transcript.', { q: esc(q) })}</p>`;
+  return `${q ? `<p class="muted">${t('{n} of {total} lines mention “{q}”.', { n: shown.length, total: parts.length, q: esc(q) })}</p>` : ''}<ol class="utterances${live ? ' is-live' : ''}">${shown.map((u) => `<li data-start="${u.start ?? 0}">
+    <p class="spk ${speakerClass(u.speaker)}">${esc(spkName(f, u.speaker))} ${canSeek ? `<button class="ts" type="button" data-action="seek" data-ms="${u.start ?? 0}" aria-label="${t('Play from {time}', { time: fmtDur(u.start) })}">${fmtDur(u.start)}</button>` : `<time>${fmtDur(u.start)}</time>`}</p>
     <p>${hl(u.text, q)}</p></li>`).join('')}${q ? '' : partial}</ol>`;
 }
 
 function detailsHtml(f) {
-  const t = f.transcript;
+  const tr = f.transcript;
   const sp = f.speakers?.length ? f.speakers : [...new Set(partsOf(f).map((p) => p.speaker).filter(Boolean))];
-  const words = (t?.text ?? '').split(/\s+/).filter(Boolean).length;
+  const words = (tr?.text ?? '').split(/\s+/).filter(Boolean).length;
   const row = (k, v) => (v ? `<div><dt>${k}</dt><dd>${v}</dd></div>` : '');
   return `<dl class="facts">
-    ${row('Recorded by', `${mine(f) ? 'You' : esc(personName(f.owner))} <span class="muted">${esc(f.owner ?? '')}</span>`)}
-    ${row('Recorded', fmtDate(f.createdAt))}
-    ${row('Duration', fmtDur(f.durationMs || t?.durationMs))}
-    ${row('Size', f.bytes ? mb(f.bytes) : f.local ? 'On this device until it uploads' : '—')}
-    ${row('Format', esc(fmtMime(f.mimeType)))}
-    ${row('Source', f.source === 'mic+system' ? 'Microphone + device sound' : 'Microphone')}
-    ${row('Speakers', sp.length ? `${sp.length} <span class="muted">(${sp.map((s) => `<span class="${speakerClass(s)}">${esc(f.speakerNames?.[s] ? `${s} · ${f.speakerNames[s]}` : s)}</span>`).join(', ')})</span>` : '—')}
-    ${row('Language', t?.language ? esc(langName(t.language)) : '—')}
-    ${row('Words', words ? words.toLocaleString() : '—')}
-    ${row('Transcription', t?.model ? esc(MODEL_NAMES[t.model] ?? t.model) : '—')}
-    ${row('Notes', f.notes ? `Cortex · ${esc(f.notes.model)}` : '—')}
-    ${row('Uploaded', f.uploadedAt ? fmtDate(f.uploadedAt) : '—')}
-    ${row('Transcribed', f.transcribedAt ? fmtDate(f.transcribedAt) : '—')}
-    ${row('ID', `<span class="mono">${esc(f.id)}</span>`)}
+    ${row(t('Recorded by'), `${mine(f) ? t('You') : esc(personName(f.owner))} <span class="muted">${esc(f.owner ?? '')}</span>`)}
+    ${row(t('Recorded'), fmtDate(f.createdAt))}
+    ${row(t('Duration'), fmtDur(f.durationMs || tr?.durationMs))}
+    ${row(t('Size'), f.bytes ? mb(f.bytes) : f.local ? t('On this device until it uploads') : '—')}
+    ${row(t('Format'), esc(fmtMime(f.mimeType)))}
+    ${row(t('Source'), f.source === 'mic+system' ? t('Microphone + device sound') : t('Microphone'))}
+    ${row(t('Speakers'), sp.length ? `${sp.length} <span class="muted">(${sp.map((s) => `<span class="${speakerClass(s)}">${esc(f.speakerNames?.[s] ? `${s} · ${f.speakerNames[s]}` : s)}</span>`).join(', ')})</span>` : '—')}
+    ${row(t('Language'), tr?.language ? esc(langName(tr.language)) : '—')}
+    ${row(t('Words'), words ? words.toLocaleString(locale) : '—')}
+    ${row(t('Transcription'), tr?.model ? esc(MODEL_NAMES[tr.model] ?? tr.model) : '—')}
+    ${row(t('Notes|tab'), f.notes ? `Cortex · ${esc(f.notes.model)}` : '—')}
+    ${row(t('Uploaded'), f.uploadedAt ? fmtDate(f.uploadedAt) : '—')}
+    ${row(t('Transcribed'), f.transcribedAt ? fmtDate(f.transcribedAt) : '—')}
+    ${row(t('ID'), `<span class="mono">${esc(f.id)}</span>`)}
   </dl>`;
 }
 
-const TABS = [['notes', 'Notes'], ['transcript', 'Transcript'], ['details', 'Details']];
+const TABS = [['notes', t('Notes|tab')], ['transcript', t('Transcript')], ['details', t('Details')]];
 
 function panelsHtml(f) {
   const q = state.dq.trim();
@@ -444,7 +454,7 @@ function panelsHtml(f) {
     return tab === 'details' ? '' : ` <span class="count">${n}</span>`;
   };
   const body = state.tab === 'transcript' ? transcriptHtml(f, parts, q) : state.tab === 'details' ? detailsHtml(f) : notesHtml(f, parts, q);
-  return `<div class="tabs-row" role="tablist" aria-label="Recording sections">${TABS.map(([k, label]) => `<button type="button" role="tab" id="tab-${k}" aria-selected="${state.tab === k}" aria-controls="panel" data-action="tab" data-tab-key="${k}">${label}${count(k)}</button>`).join('')}</div>
+  return `<div class="tabs-row" role="tablist" aria-label="${t('Recording sections')}">${TABS.map(([k, label]) => `<button type="button" role="tab" id="tab-${k}" aria-selected="${state.tab === k}" aria-controls="panel" data-action="tab" data-tab-key="${k}">${label}${count(k)}</button>`).join('')}</div>
     <div class="panel" id="panel" role="tabpanel" aria-labelledby="tab-${state.tab}">${body}</div>`;
 }
 
@@ -452,31 +462,31 @@ function detailHtml(r) {
   const f = { ...r, ...(state.full[r.id] ?? {}), local: r.local };
   const own = mine(f);
   const live = f.status === 'live';
-  const transcribe = f.local ? (f.status === 'pending' ? `<button class="btn btn-primary" type="button" data-action="upload" data-id="${f.id}">Upload now</button>` : '')
-    : ['failed', 'uploaded', 'interrupted'].includes(f.status) && f.bytes ? `<button class="btn btn-primary" type="button" data-action="transcribe" data-id="${f.id}">${f.status === 'failed' ? 'Try again' : 'Transcribe'}</button>` : '';
+  const transcribe = f.local ? (f.status === 'pending' ? `<button class="btn btn-primary" type="button" data-action="upload" data-id="${f.id}">${t('Upload now')}</button>` : '')
+    : ['failed', 'uploaded', 'interrupted'].includes(f.status) && f.bytes ? `<button class="btn btn-primary" type="button" data-action="transcribe" data-id="${f.id}">${f.status === 'failed' ? t('Try again') : t('Transcribe')}</button>` : '';
   const title = own && !f.local && !live
-    ? `<label class="sr-only" for="name">Recording name</label><input class="title-input" id="name" data-id="${f.id}" value="${esc(f.name)}" maxlength="120" autocomplete="off">`
+    ? `<label class="sr-only" for="name">${t('Recording name')}</label><input class="title-input" id="name" data-id="${f.id}" value="${esc(f.name)}" maxlength="120" autocomplete="off">`
     : `<h1 class="title-static">${esc(f.name)}</h1>`;
   const sections = ['done', 'live', 'processing'].includes(f.status) || f.notes || f.local;
   return `<article class="detail">
-    <a class="back" href="#/"><span aria-hidden="true">‹</span> Recordings</a>
+    <a class="back" href="#/"><span aria-hidden="true">‹</span> ${t('Recordings')}</a>
     ${title}
-    <p class="meta">${own ? 'You' : esc(personName(f.owner))} · ${fmtDate(f.createdAt)} · ${fmtDur(f.durationMs)}${f.source === 'mic+system' ? ' · Mic + device sound' : ''} ${chip(f)}${f.recovered ? ' <span class="chip">Recovered</span>' : ''}</p>
-    ${live ? `<p class="live-banner"><span class="live" aria-hidden="true"></span>${own ? 'You are recording this meeting.' : `${esc(personName(f.owner))} is recording this meeting.`} The transcript and notes update by themselves. <a class="btn btn-primary btn-small" href="#/live/${f.id}">Open live minutes</a></p>` : ''}
-    ${f.status === 'interrupted' ? '<p class="hint">The live session stopped without saving the audio yet. It finishes when the recording device uploads it.</p>' : ''}
+    <p class="meta">${own ? t('You') : esc(personName(f.owner))} · ${fmtDate(f.createdAt)} · ${fmtDur(f.durationMs)}${f.source === 'mic+system' ? ` · ${t('Mic + device sound')}` : ''} ${chip(f)}${f.recovered ? ` <span class="chip">${t('Recovered')}</span>` : ''}</p>
+    ${live ? `<p class="live-banner"><span class="live" aria-hidden="true"></span>${own ? t('You are recording this meeting.') : t('{person} is recording this meeting.', { person: esc(personName(f.owner)) })} ${t('The transcript and notes update by themselves.')} <a class="btn btn-primary btn-small" href="#/live/${f.id}">${t('Open live minutes')}</a></p>` : ''}
+    ${f.status === 'interrupted' ? `<p class="hint">${t('The live session stopped without saving the audio yet. It finishes when the recording device uploads it.')}</p>` : ''}
     ${['recording', 'live', 'interrupted'].includes(f.status) && !f.bytes ? '' : '<div id="player-slot"></div>'}
     <div class="actions">
       ${transcribe}
-      ${f.status === 'done' ? `<button class="btn btn-primary" type="button" data-action="share" data-id="${f.id}">${ic('share')}<span class="lbl">${ready.has('share:' + f.id) ? READY : 'Share audio, transcript and notes'}</span></button>` : ''}
-      ${live || f.status === 'recording' ? '' : `<button class="btn btn-ghost" type="button" data-action="save-audio" data-id="${f.id}">${ic('save')}<span class="lbl">${ready.has('save-audio:' + f.id) ? READY : 'Save audio'}</span></button>`}
-      ${own && !live ? `<button class="btn btn-ghost btn-danger" type="button" data-action="delete" data-id="${f.id}"${['recording', 'uploading'].includes(f.status) ? ' disabled' : ''}>${ic('delete')}Delete</button>` : ''}
+      ${f.status === 'done' ? `<button class="btn btn-primary${ready.has('share:' + f.id) ? ' is-busy' : ''}" type="button" data-action="share" data-id="${f.id}" title="${t('Share audio, transcript and notes')}">${ic('share')}<span class="lbl">${ready.has('share:' + f.id) ? READY : t('Share audio, transcript and notes')}</span></button>` : ''}
+      ${live || f.status === 'recording' ? '' : `<button class="btn btn-ghost${ready.has('save-audio:' + f.id) ? ' is-busy' : ''}" type="button" data-action="save-audio" data-id="${f.id}" title="${t('Save audio')}">${ic('save')}<span class="lbl">${ready.has('save-audio:' + f.id) ? READY : t('Save audio')}</span></button>`}
+      ${own && !live ? `<button class="btn btn-ghost btn-danger" type="button" data-action="delete" data-id="${f.id}"${['recording', 'uploading'].includes(f.status) ? ' disabled' : ''} title="${t('Delete')}">${ic('delete')}<span class="lbl">${t('Delete')}</span></button>` : ''}
     </div>
-    ${f.local && f.status === 'pending' ? '<p class="hint">Saved on this device. It goes to the TMF server as soon as there is a connection.</p>' : ''}
-    ${f.error && ['failed', 'pending'].includes(f.status) ? `<p class="error" role="alert">${esc(f.error)}</p>` : ''}
-    ${progressPct(f) === null ? '' : `<div class="progress-box"><p class="progress"><span class="spinner" aria-hidden="true"></span><span>${f.status === 'uploading' ? 'Uploading to the TMF server.' : 'ElevenLabs Scribe v3 is transcribing with speakers, then Cortex writes the notes. You can close Notes meanwhile; you get a notice when it is ready.'}</span><strong class="pct" data-pct="${f.id}">${progressPct(f)}%</strong></p>
-      <progress max="100" value="${progressPct(f)}" data-pct="${f.id}" aria-label="${f.status === 'uploading' ? 'Upload' : 'Transcription, estimated'}"></progress></div>`}
+    ${f.local && f.status === 'pending' ? `<p class="hint">${t('Saved on this device. It goes to the TMF server as soon as there is a connection.')}</p>` : ''}
+    ${f.error && ['failed', 'pending'].includes(f.status) ? `<p class="error" role="alert">${esc(tErr(f.error))}</p>` : ''}
+    ${progressPct(f) === null ? '' : `<div class="progress-box"><p class="progress"><span class="spinner" aria-hidden="true"></span><span>${f.status === 'uploading' ? t('Uploading to the TMF server.') : t('ElevenLabs Scribe v3 is transcribing with speakers, then Cortex writes the notes. You can close Notes meanwhile; you get a notice when it is ready.')}</span><strong class="pct" data-pct="${f.id}">${progressPct(f)}%</strong></p>
+      <progress max="100" value="${progressPct(f)}" data-pct="${f.id}" aria-label="${f.status === 'uploading' ? t('Upload') : t('Transcription, estimated')}"></progress></div>`}
     ${notifyOffer(f)}
-    ${sections ? `<div class="dsearch"><label class="sr-only" for="dq">Search in this recording</label><input id="dq" type="search" placeholder="Search in this recording" value="${esc(state.dq)}" autocomplete="off" enterkeyhint="search"></div>
+    ${sections ? `<div class="dsearch"><label class="sr-only" for="dq">${t('Search in this recording')}</label><input id="dq" type="search" placeholder="${t('Search in this recording')}" value="${esc(state.dq)}" autocomplete="off" enterkeyhint="search"></div>
       <div id="d-panels">${panelsHtml(f)}</div>` : ''}
   </article>`;
 }
@@ -484,17 +494,17 @@ function detailHtml(r) {
 function viewRecordings(id) {
   const r = id && state.recordings.find((x) => x.id === id);
   const detail = r ? detailHtml(r)
-    : id ? '<div class="placeholder"><p>This recording no longer exists.</p><a class="btn btn-ghost btn-small" href="#/">Back to recordings</a></div>'
-    : '<div class="placeholder"><img src="icons/mark-128.png" alt="" width="56" height="56"><p>Select a recording to see its notes and transcript.</p></div>';
+    : id ? `<div class="placeholder"><p>${t('This recording no longer exists.')}</p><a class="btn btn-ghost btn-small" href="#/">${t('Back to recordings')}</a></div>`
+    : `<div class="placeholder"><img src="icons/mark-128.png" alt="" width="56" height="56"><p>${t('Select a recording to see its notes and transcript.')}</p></div>`;
   return `${id ? '' : heroHtml()}<div class="split" data-mode="${id ? 'detail' : 'list'}">
     <section class="pane-list" aria-labelledby="h-list">
-      <header class="page-head"><h1 id="h-list">Recordings</h1>${navigator.onLine ? '' : '<span class="chip chip-warn">Offline</span>'}</header>
+      <header class="page-head"><h1 id="h-list">${t('Recordings')}</h1>${navigator.onLine ? '' : `<span class="chip chip-warn">${t('Offline')}</span>`}</header>
       ${installCard()}
       ${liveNowHtml()}
       ${finderHtml()}
       <div id="list">${listHtml(id)}</div>
     </section>
-    <section class="pane-detail" aria-label="Recording details">${detail}</section>
+    <section class="pane-detail" aria-label="${t('Recording details')}">${detail}</section>
   </div>`;
 }
 
@@ -504,114 +514,117 @@ const apiBase = () => new URL('api', location.href.split('#')[0]).href;
 
 function viewAgents() {
   const base = apiBase();
-  const tokens = state.tokens === null ? '<p class="muted"><span class="spinner" aria-hidden="true"></span> Loading your tokens…</p>'
-    : state.tokens.length ? `<ul class="token-list">${state.tokens.map((t) => `<li><div><strong>${esc(t.name)}</strong><span class="mono">Created ${fmtDate(t.createdAt)} · ${t.usedAt ? `last used ${ago(t.usedAt)}` : 'never used'}</span></div>
-        <button class="btn btn-ghost btn-small btn-danger" type="button" data-action="revoke-token" data-id="${t.id}" data-name="${esc(t.name)}">Revoke</button></li>`).join('')}</ul>`
-    : '<p class="muted">You have no tokens yet.</p>';
+  const tokens = state.tokens === null ? `<p class="muted"><span class="spinner" aria-hidden="true"></span> ${t('Loading your tokens…')}</p>`
+    : state.tokens.length ? `<ul class="token-list">${state.tokens.map((k) => `<li><div><strong>${esc(k.name)}</strong><span class="mono">${t('Created {date}', { date: fmtDate(k.createdAt) })} · ${k.usedAt ? t('last used {ago}', { ago: ago(k.usedAt) }) : t('never used')}</span></div>
+        <button class="btn btn-ghost btn-small btn-danger" type="button" data-action="revoke-token" data-id="${k.id}" data-name="${esc(k.name)}">${t('Revoke')}</button></li>`).join('')}</ul>`
+    : `<p class="muted">${t('You have no tokens yet.')}</p>`;
   const code = (s) => `<pre class="code"><code>${esc(s)}</code></pre>`;
   return `<div class="page">
-    <header class="page-head"><h1>Agents and API</h1></header>
-    <p class="lead">An agent can follow any TMF meeting live: the transcript as it is spoken, and the summary, key points and tasks Cortex refreshes every minute. Tokens are personal and read-only.</p>
-    <section class="card" aria-labelledby="h-tk"><h2 id="h-tk">Your tokens</h2>${tokens}
-      <div class="row row-input"><label class="sr-only" for="token-name">Token name</label><input id="token-name" type="text" placeholder="Name, e.g. Claude in CAS" maxlength="60" autocomplete="off">
-      <button class="btn btn-primary" type="button" data-action="create-token">Create token</button></div></section>
-    <section class="card" aria-labelledby="h-ep"><h2 id="h-ep">What an agent can read</h2>
+    <header class="page-head"><h1>${t('Agents and API')}</h1></header>
+    <p class="lead">${t('An agent can follow any TMF meeting live: the transcript as it is spoken, and the summary, key points and tasks Cortex refreshes every minute. Tokens are personal and read-only.')}</p>
+    <section class="card" aria-labelledby="h-tk"><h2 id="h-tk">${t('Your tokens')}</h2>${tokens}
+      <div class="row row-input"><label class="sr-only" for="token-name">${t('Token name')}</label><input id="token-name" type="text" placeholder="${t('Name, e.g. Claude in CAS')}" maxlength="60" autocomplete="off">
+      <button class="btn btn-primary" type="button" data-action="create-token">${t('Create token')}</button></div></section>
+    <section class="card" aria-labelledby="h-ep"><h2 id="h-ep">${t('What an agent can read')}</h2>
       <table class="endpoints"><tbody>
-        <tr><td class="mono">GET /api/live</td><td>Meetings being recorded right now.</td></tr>
-        <tr><td class="mono">GET /api/recordings/&lt;id&gt;/events</td><td>Live stream (Server-Sent Events) of one meeting: every new line, speaker and notes update.</td></tr>
-        <tr><td class="mono">GET /api/live/events</td><td>Live stream of every meeting change in Notes.</td></tr>
-        <tr><td class="mono">GET /api/recordings</td><td>All recordings, with their text for search.</td></tr>
-        <tr><td class="mono">GET /api/recordings/&lt;id&gt;</td><td>One recording: transcript with speakers and times, notes, details.</td></tr>
-        <tr><td class="mono">GET /api/recordings/&lt;id&gt;/audio</td><td>The audio file.</td></tr>
+        <tr><td class="mono">GET /api/live</td><td>${t('Meetings being recorded right now.')}</td></tr>
+        <tr><td class="mono">GET /api/recordings/&lt;id&gt;/events</td><td>${t('Live stream (Server-Sent Events) of one meeting: every new line, speaker and notes update.')}</td></tr>
+        <tr><td class="mono">GET /api/live/events</td><td>${t('Live stream of every meeting change in Notes.')}</td></tr>
+        <tr><td class="mono">GET /api/recordings</td><td>${t('All recordings, with their text for search.')}</td></tr>
+        <tr><td class="mono">GET /api/recordings/&lt;id&gt;</td><td>${t('One recording: transcript with speakers and times, notes, details.')}</td></tr>
+        <tr><td class="mono">GET /api/recordings/&lt;id&gt;/audio</td><td>${t('The audio file.')}</td></tr>
       </tbody></table></section>
-    <section class="card" aria-labelledby="h-ex"><h2 id="h-ex">Examples</h2>
-      <p class="hint">Keep the token in an environment variable, never in a file or a chat.</p>
+    <section class="card" aria-labelledby="h-ex"><h2 id="h-ex">${t('Examples')}</h2>
+      <p class="hint">${t('Keep the token in an environment variable, never in a file or a chat.')}</p>
       ${code(`curl -H "Authorization: Bearer $NOTES_TOKEN" ${base}/live`)}
       ${code(`curl -N -H "Authorization: Bearer $NOTES_TOKEN" ${base}/recordings/<id>/events`)}
-      <p class="hint">Each <span class="mono">recording</span> event carries the whole meeting: <span class="mono">live.segments[].parts[]</span> with speaker, text and start (ms), <span class="mono">live.partial</span> for the line being spoken, and <span class="mono">notes</span> (summary, keyPoints, decisions, tasks).</p></section>
+      <p class="hint">${t('Each <span class="mono">recording</span> event carries the whole meeting: <span class="mono">live.segments[].parts[]</span> with speaker, text and start (ms), <span class="mono">live.partial</span> for the line being spoken, and <span class="mono">notes</span> (summary, keyPoints, decisions, tasks).')}</p></section>
   </div>`;
 }
 
 function prefsHtml() {
   const row = (k, label, hint) => `<label class="pref"><input type="checkbox" data-pref="${k}"${state.prefs[k] ? ' checked' : ''}><span><strong>${label}</strong><span class="hint">${hint}</span></span></label>`;
-  return `<fieldset class="prefs"><legend>Tell me when</legend>
-    ${row('live', 'A teammate starts recording', 'So you can follow the live minutes.')}
-    ${row('transcript', 'My transcript is ready, or it failed', 'When ElevenLabs finishes a recording you made.')}
-    ${row('release', 'There is a new version of Notes', 'What changed, in What’s new.')}</fieldset>
-    <p class="hint">Saved in your TMF profile: it applies to the bell, pop-ups and system notifications on all your devices.</p>`;
+  return `<fieldset class="prefs"><legend>${t('Tell me when')}</legend>
+    ${row('live', t('A teammate starts recording'), t('So you can follow the live minutes.'))}
+    ${row('transcript', t('My transcript is ready, or it failed'), t('When ElevenLabs finishes a recording you made.'))}
+    ${row('release', t('There is a new version of Notes'), t('What changed, in What’s new.'))}</fieldset>
+    <p class="hint">${t('Saved in your TMF profile: it applies to the bell, pop-ups and system notifications on all your devices.')}</p>`;
 }
 
 function notifySettings() {
   if (!canNotify()) {
     return isIOS() && !isStandalone()
-      ? '<p>On iPhone and iPad, system notifications work once Notes is on your Home Screen (iOS 16.4 or later). The bell in Notes always works.</p>'
-      : '<p>This browser does not support system notifications. The bell in Notes always works.</p>';
+      ? `<p>${t('On iPhone and iPad, system notifications work once Notes is on your Home Screen (iOS 16.4 or later). The bell in Notes always works.')}</p>`
+      : `<p>${t('This browser does not support system notifications. The bell in Notes always works.')}</p>`;
   }
-  if (Notification.permission === 'denied') return '<p>Notifications are blocked for this site. Allow them in your browser or system settings.</p>';
+  if (Notification.permission === 'denied') return `<p>${t('Notifications are blocked for this site. Allow them in your browser or system settings.')}</p>`;
   if (Notification.permission === 'granted' && store.get('notify', false)) {
-    return `<p>On. You get a system notification when your transcript is ready, a teammate goes live or a recording stops by itself.</p>
-      ${isStandalone() || isIOS() ? '' : '<p class="hint">On a computer the browser appears as the sender. Install Notes (below) and its notifications show the Notes icon.</p>'}
-      <div class="row"><button class="btn btn-ghost btn-small" type="button" data-action="notify-test">Send a test</button>
-      <button class="btn btn-ghost btn-small" type="button" data-action="notify-off">Turn off</button></div>`;
+    return `<p>${t('On. You get a system notification when your transcript is ready, a teammate goes live or a recording stops by itself.')}</p>
+      ${isStandalone() || isIOS() ? '' : `<p class="hint">${t('On a computer the browser appears as the sender. Install Notes (below) and its notifications show the Notes icon.')}</p>`}
+      <div class="row"><button class="btn btn-ghost btn-small" type="button" data-action="notify-test">${t('Send a test')}</button>
+      <button class="btn btn-ghost btn-small" type="button" data-action="notify-off">${t('Turn off')}</button></div>`;
   }
-  return '<p>Get a system notification when your transcript is ready or a teammate goes live.</p><button class="btn btn-primary btn-small" type="button" data-action="notify-on">Turn on</button>';
+  return `<p>${t('Get a system notification when your transcript is ready or a teammate goes live.')}</p><button class="btn btn-primary btn-small" type="button" data-action="notify-on">${t('Turn on')}</button>`;
 }
 
 function installSettings() {
-  if (isStandalone()) return '<p>Notes is installed on this device.</p>';
-  if (state.installPrompt) return '<p>Open Notes from your Home Screen, full screen and offline.</p><button class="btn btn-primary btn-small" type="button" data-action="install">Install Notes</button>';
-  if (isIOS()) return '<ol class="steps"><li>Open Notes in <strong>Safari</strong>.</li><li>Tap <strong>Share</strong>.</li><li>Tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li></ol>';
-  return '<p>Use your browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>';
+  if (isStandalone()) return `<p>${t('Notes is installed on this device.')}</p>`;
+  if (state.installPrompt) return `<p>${t('Open Notes from your Home Screen, full screen and offline.')}</p><button class="btn btn-primary btn-small" type="button" data-action="install">${t('Install Notes')}</button>`;
+  if (isIOS()) return `<ol class="steps"><li>${t('Open Notes in <strong>Safari</strong>.')}</li><li>${t('Tap <strong>Share</strong>.')}</li><li>${t('Tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.')}</li></ol>`;
+  return `<p>${t('Use your browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.')}</p>`;
 }
 
 function viewSettings() {
   return `<div class="page">
-    <header class="page-head"><h1>Settings</h1></header>
-    <section class="card" aria-labelledby="h-ac"><h2 id="h-ac">Account</h2>
-      <p>${state.me ? `Signed in to TMF as <strong>${esc(state.me)}</strong>.` : 'Checking your TMF session…'}</p>
-      <a class="btn btn-ghost btn-small" href="api/logout">Sign out</a></section>
-    <section class="card" aria-labelledby="h-tx"><h2 id="h-tx">Transcription and notes</h2>
-      <p>Every recording is transcribed with <strong>ElevenLabs Scribe v3</strong>, with speakers, as soon as it uploads. While you record, <strong>Scribe v3 Realtime</strong> writes the live transcript.</p>
-      <p>${state.notesEnabled ? 'The summary, key points, decisions and tasks are written by <strong>Cortex</strong>, the same engine as Matrix.' : 'AI notes are not set up on the server.'}</p>
-      <p class="hint">Notes uses the TMF team accounts. There is no key to add.</p></section>
-    <section class="card" aria-labelledby="h-nt"><h2 id="h-nt">Notifications</h2>${prefsHtml()}
-      <h3 class="sub-h">System notifications on this device</h3>${notifySettings()}</section>
-    <section class="card" aria-labelledby="h-in"><h2 id="h-in">Install</h2>${installSettings()}</section>
-    <section class="card" aria-labelledby="h-st"><h2 id="h-st">Storage</h2>
-      <p id="storage">Checking space…</p>
-      <p class="hint">Recordings, transcripts and notes are stored on the TMF server and everyone at TMF can see them. A recording stays on this device only until it uploads.</p></section>
-    <section class="card" aria-labelledby="h-ab"><h2 id="h-ab">About</h2>
-      <p>Notes ${VERSION}, made for The Mind Factory. Powered by <a href="https://github.com/arturogj92/memois" target="_blank" rel="noopener">Memois</a>, the open source meeting recorder.</p>
-      <div class="row"><button class="btn btn-ghost btn-small" type="button" data-action="news">What's new</button><button class="btn btn-ghost btn-small" type="button" data-action="tour">Take the tour</button></div></section>
+    <header class="page-head"><h1>${t('Settings')}</h1></header>
+    <section class="card" aria-labelledby="h-ac"><h2 id="h-ac">${t('Account')}</h2>
+      <p>${state.me ? t('Signed in to TMF as <strong>{email}</strong>.', { email: esc(state.me) }) : t('Checking your TMF session…')}</p>
+      <a class="btn btn-ghost btn-small" href="api/logout">${t('Sign out')}</a></section>
+    <section class="card" aria-labelledby="h-lg"><h2 id="h-lg">${t('Language')}</h2>
+      <label class="filter lang-pick"><span class="sr-only">${t('Language')}</span><select id="lang">${[['es', 'Español'], ['en', 'English']].map(([v, l]) => `<option value="${v}"${v === lang ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <p class="hint">${t('Notes is in Spanish, with English as an option. Saved on this device.')}</p></section>
+    <section class="card" aria-labelledby="h-tx"><h2 id="h-tx">${t('Transcription and notes')}</h2>
+      <p>${t('Every recording is transcribed with <strong>ElevenLabs Scribe v3</strong>, with speakers, as soon as it uploads. While you record, <strong>Scribe v3 Realtime</strong> writes the live transcript.')}</p>
+      <p>${state.notesEnabled ? t('The summary, key points, decisions and tasks are written by <strong>Cortex</strong>, the same engine as Matrix.') : t('AI notes are not set up on the server.')}</p>
+      <p class="hint">${t('Notes uses the TMF team accounts. There is no key to add.')}</p></section>
+    <section class="card" aria-labelledby="h-nt"><h2 id="h-nt">${t('Notifications')}</h2>${prefsHtml()}
+      <h3 class="sub-h">${t('System notifications on this device')}</h3>${notifySettings()}</section>
+    <section class="card" aria-labelledby="h-in"><h2 id="h-in">${t('Install')}</h2>${installSettings()}</section>
+    <section class="card" aria-labelledby="h-st"><h2 id="h-st">${t('Storage')}</h2>
+      <p id="storage">${t('Checking space…')}</p>
+      <p class="hint">${t('Recordings, transcripts and notes are stored on the TMF server and everyone at TMF can see them. A recording stays on this device only until it uploads.')}</p></section>
+    <section class="card" aria-labelledby="h-ab"><h2 id="h-ab">${t('About')}</h2>
+      <p>${t('Notes {v}, made for The Mind Factory. Powered by <a href="https://github.com/arturogj92/memois" target="_blank" rel="noopener">Memois</a>, the open source meeting recorder.', { v: VERSION })}</p>
+      <div class="row"><button class="btn btn-ghost btn-small" type="button" data-action="news">${t("What's new")}</button><button class="btn btn-ghost btn-small" type="button" data-action="tour">${t('Take the tour')}</button></div></section>
   </div>`;
 }
 
 const GUIDES = [
-  ['Record a meeting', `<ol class="steps"><li>Tap the <strong>red orb</strong>. The first time, allow the microphone.</li>
-    <li>On a computer, choose <strong>Microphone + device sound</strong> for calls in Meet, Teams or Zoom. Pick the tab or screen with the call and turn on <strong>Share audio</strong> (on a Mac, share the tab: whole-screen sound needs macOS 14.2 or later). Both sounds are recorded and transcribed.</li>
-    <li>On a phone, browsers can only use the microphone. Put the call on speaker or place the phone near the people talking.</li>
-    <li>While you record, the transcript appears live and Cortex writes notes every minute. Keep Notes open; the screen stays on.</li>
-    <li>When a teammate is recording, open <strong>Live now</strong> at the top of Recordings to follow the live minutes: transcript, speakers and Cortex's notes as the meeting happens.</li>
-    <li>Tap <strong>Stop and save</strong>. Audio is saved every second, so a crash only loses the last moment.</li></ol>`],
-  ['Transcript, notes and tasks', `<p>After you stop, the recording uploads and ElevenLabs Scribe v3 transcribes it with speakers. Then Cortex writes a <strong>summary</strong>, the <strong>key points</strong>, the <strong>decisions</strong> and the <strong>tasks</strong> it found, with who and when when someone said so.</p>
-    <p>Tap the time next to a decision or task to hear the moment it was said. Tap any time in the transcript to play from there.</p>`],
-  ['Follow a meeting live', `<p>When a teammate starts recording, the bell tells you and the recording shows <strong>Live</strong>. Open it to read the transcript as it is spoken and the notes as they refresh.</p>`],
-  ['Search', `<p>The search at the top looks in every recording: names, transcripts and people. Each person's group has its own search (the magnifier next to their name). Inside a recording, the search highlights matches in the notes and filters the transcript.</p>`],
-  ['Agents', `<p>Create a read-only token in <a href="#/agents">Agents</a> and give it to an agent. It can list live meetings and follow their transcript and notes as a stream.</p>`],
-  ['Share', `<p><strong>Share audio, transcript and notes</strong> sends the audio file and a text file with the notes and the transcript. Where files cannot be shared, it downloads both and copies the text.</p>`],
-  ['Install on your phone', `<p><strong>iPhone and iPad:</strong> open Notes in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</p>
-    <p><strong>Android:</strong> tap <strong>Install</strong> in Notes, or open the Chrome menu and choose <strong>Install app</strong>.</p>
-    <p><strong>Computer:</strong> in Chrome or Edge, use the install icon in the address bar.</p>`],
-  ['Your data and privacy', `<p>Recordings, transcripts and notes are stored on the TMF internal server, behind the TMF login, and every TMF member can see them. Audio goes to ElevenLabs to be transcribed, and the transcript to Cortex, the TMF assistant, to write the notes.</p>`],
-  ['Working offline', `<p>Without a connection you can still record: the recording waits on this device and uploads by itself when you are back online. The live transcript, the team list and the notes need a connection.</p>`],
+  [t('Record a meeting'), `<ol class="steps"><li>${t('Tap the <strong>red orb</strong>. The first time, allow the microphone.')}</li>
+    <li>${t('On a computer, choose <strong>Microphone + device sound</strong> for calls in Meet, Teams or Zoom. Pick the tab or screen with the call and turn on <strong>Share audio</strong> (on a Mac, share the tab: whole-screen sound needs macOS 14.2 or later). Both sounds are recorded and transcribed.')}</li>
+    <li>${t('On a phone, browsers can only use the microphone. Put the call on speaker or place the phone near the people talking.')}</li>
+    <li>${t('While you record, the transcript appears live and Cortex writes notes every minute. Keep Notes open; the screen stays on.')}</li>
+    <li>${t("When a teammate is recording, open <strong>Live now</strong> at the top of Recordings to follow the live minutes: transcript, speakers and Cortex's notes as the meeting happens.")}</li>
+    <li>${t('Tap <strong>Stop and save</strong>. Audio is saved every second, so a crash only loses the last moment.')}</li></ol>`],
+  [t('Transcript, notes and tasks'), `<p>${t('After you stop, the recording uploads and ElevenLabs Scribe v3 transcribes it with speakers. Then Cortex writes a <strong>summary</strong>, the <strong>key points</strong>, the <strong>decisions</strong> and the <strong>tasks</strong> it found, with who and when when someone said so.')}</p>
+    <p>${t('Tap the time next to a decision or task to hear the moment it was said. Tap any time in the transcript to play from there.')}</p>`],
+  [t('Follow a meeting live'), `<p>${t('When a teammate starts recording, the bell tells you and the recording shows <strong>Live</strong>. Open it to read the transcript as it is spoken and the notes as they refresh.')}</p>`],
+  [t('Search'), `<p>${t('The search at the top looks in every recording: names, transcripts and people, with filters by person, date and status. Inside a recording, the search highlights matches in the notes and filters the transcript.')}</p>`],
+  [t('Agents'), `<p>${t('Create a read-only token in <a href="#/agents">Agents</a> and give it to an agent. It can list live meetings and follow their transcript and notes as a stream.')}</p>`],
+  [t('Share'), `<p>${t('<strong>Share audio, transcript and notes</strong> sends the audio file and a text file with the notes and the transcript. Where files cannot be shared, it downloads both and copies the text.')}</p>`],
+  [t('Install on your phone'), `<p>${t('<strong>iPhone and iPad:</strong> open Notes in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.')}</p>
+    <p>${t('<strong>Android:</strong> tap <strong>Install</strong> in Notes, or open the Chrome menu and choose <strong>Install app</strong>.')}</p>
+    <p>${t('<strong>Computer:</strong> in Chrome or Edge, use the install icon in the address bar.')}</p>`],
+  [t('Your data and privacy'), `<p>${t('Recordings, transcripts and notes are stored on the TMF internal server, behind the TMF login, and every TMF member can see them. Audio goes to ElevenLabs to be transcribed, and the transcript to Cortex, the TMF assistant, to write the notes.')}</p>`],
+  [t('Working offline'), `<p>${t('Without a connection you can still record: the recording waits on this device and uploads by itself when you are back online. The live transcript, the team list and the notes need a connection.')}</p>`],
 ];
 
 function viewHelp() {
   return `<div class="page">
-    <header class="page-head"><h1>Help</h1></header>
-    <div class="row"><button class="btn btn-primary btn-small" type="button" data-action="tour">Take the tour</button><button class="btn btn-ghost btn-small" type="button" data-action="news">What's new</button></div>
+    <header class="page-head"><h1>${t('Help')}</h1></header>
+    <div class="row"><button class="btn btn-primary btn-small" type="button" data-action="tour">${t('Take the tour')}</button><button class="btn btn-ghost btn-small" type="button" data-action="news">${t("What's new")}</button></div>
     <div class="guides">${GUIDES.map(([title, body]) => `<details class="card"><summary>${title}</summary><div class="guide-body">${body}</div></details>`).join('')}</div>
-    <p class="version">Notes ${VERSION} · powered by <a href="https://github.com/arturogj92/memois" target="_blank" rel="noopener">Memois</a></p>
+    <p class="version">${t('Notes {v} · powered by', { v: VERSION })} <a href="https://github.com/arturogj92/memois" target="_blank" rel="noopener">Memois</a></p>
   </div>`;
 }
 
@@ -619,27 +632,27 @@ function viewHelp() {
 
 function viewActa(id) {
   const r = state.recordings.find((x) => x.id === id);
-  if (!r) return '<div class="placeholder"><p>This meeting no longer exists.</p><a class="btn btn-ghost btn-small" href="#/">Back to recordings</a></div>';
+  if (!r) return `<div class="placeholder"><p>${t('This meeting no longer exists.')}</p><a class="btn btn-ghost btn-small" href="#/">${t('Back to recordings')}</a></div>`;
   const pane = state.actaPane;
   const tab = (k, label) => `<button type="button" role="tab" id="acta-tab-${k}" aria-selected="${pane === k}" aria-controls="acta-${k}-pane" data-action="acta-pane" data-pane="${k}">${label}</button>`;
   return `<article class="acta" id="acta" data-id="${esc(id)}">
-    <a class="back" href="#/"><span aria-hidden="true">‹</span> Recordings</a>
+    <a class="back" href="#/"><span aria-hidden="true">‹</span> ${t('Recordings')}</a>
     <header class="acta-head">
       <div class="acta-kicker"><span id="acta-state"></span><span class="acta-clock mono" id="acta-clock" data-from="${Number(r.createdAt) || Date.now()}"></span></div>
       <h1 class="acta-title" id="acta-title"></h1>
       <p class="meta" id="acta-meta"></p>
-      <ul class="acta-speakers" id="acta-speakers" aria-label="Who is talking"></ul>
+      <ul class="acta-speakers" id="acta-speakers" aria-label="${t('Who is talking')}"></ul>
     </header>
     <div id="acta-ended"></div>
-    <div class="tabs-row acta-switch" role="tablist" aria-label="Live minutes sections">${tab('transcript', 'Live transcript')}${tab('minutes', 'Minutes <i class="acta-new" id="acta-new" hidden aria-label="updated"></i>')}</div>
+    <div class="tabs-row acta-switch" role="tablist" aria-label="${t('Live minutes sections')}">${tab('transcript', t('Live transcript'))}${tab('minutes', `${t('Minutes')} <i class="acta-new" id="acta-new" hidden aria-label="${t('updated')}"></i>`)}</div>
     <div class="acta-grid" data-pane="${pane}">
       <section class="card acta-pane acta-stream-pane" id="acta-transcript-pane" role="tabpanel" aria-labelledby="acta-tab-transcript">
-        <h2 class="acta-h">${ic('transcript')}Live transcript <span class="mono muted" id="acta-lines"></span></h2>
-        <div class="acta-stream" id="acta-stream" role="log" tabindex="0" aria-label="Live transcript"></div>
-        <button class="btn btn-small acta-latest" id="acta-latest" type="button" data-action="acta-latest" hidden>New words <span aria-hidden="true">↓</span></button>
+        <h2 class="acta-h">${ic('transcript')}${t('Live transcript')} <span class="mono muted" id="acta-lines"></span></h2>
+        <div class="acta-stream" id="acta-stream" role="log" tabindex="0" aria-label="${t('Live transcript')}"></div>
+        <button class="btn btn-small acta-latest" id="acta-latest" type="button" data-action="acta-latest" hidden>${t('New words')} <span aria-hidden="true">↓</span></button>
       </section>
       <section class="card acta-pane acta-minutes" id="acta-minutes-pane" role="tabpanel" aria-labelledby="acta-tab-minutes">
-        <h2 class="acta-h">${ic('minutes')}Minutes <span class="mono muted">Cortex</span></h2>
+        <h2 class="acta-h">${ic('minutes')}${t('Minutes')} <span class="mono muted">Cortex</span></h2>
         <div id="acta-minutes" aria-live="polite"></div>
       </section>
     </div>
@@ -661,11 +674,11 @@ function paintActa() {
   const live = f.status === 'live';
   const parts = partsOf(f);
   $('#acta-title').textContent = f.name;
-  setHtml($('#acta-state'), live ? '<span class="chip chip-live"><i class="live" aria-hidden="true"></i>Live minutes</span>' : '<span class="chip">Meeting ended</span>');
+  setHtml($('#acta-state'), live ? `<span class="chip chip-live"><i class="live" aria-hidden="true"></i>${t('Live minutes')}</span>` : `<span class="chip">${t('Meeting ended')}</span>`);
   const clock = $('#acta-clock');
   clock.dataset.live = live ? '1' : '';
   clock.textContent = fmtDur(live ? Date.now() - Number(clock.dataset.from) : f.durationMs);
-  setHtml($('#acta-meta'), `${mine(f) ? 'You' : esc(personName(f.owner))} · started ${fmtTime(f.createdAt)}${f.source === 'mic+system' ? ' · Mic + device sound' : ''} · <a href="#/r/${f.id}">Open the recording</a>`);
+  setHtml($('#acta-meta'), `${mine(f) ? t('You') : esc(personName(f.owner))} · ${t('started {time}', { time: fmtTime(f.createdAt) })}${f.source === 'mic+system' ? ` · ${t('Mic + device sound')}` : ''} · <a href="#/r/${f.id}">${t('Open the recording')}</a>`);
   // Who is talking and how much, by words said.
   const words = new Map();
   for (const p of parts) if (p.speaker) words.set(p.speaker, (words.get(p.speaker) ?? 0) + p.text.split(/\s+/).filter(Boolean).length);
@@ -674,29 +687,29 @@ function paintActa() {
     const pct = Math.round((n / total) * 100);
     return `<li class="${speakerClass(s)}"><span class="acta-avatar" aria-hidden="true">${esc((f.speakerNames?.[s] ?? s).slice(0, 1).toUpperCase())}</span><span class="acta-who">${esc(spkName(f, s))}</span><progress class="acta-bar" max="100" value="${pct}" aria-hidden="true"></progress><span class="mono">${pct}%</span></li>`;
   }).join(''));
-  setHtml($('#acta-ended'), live ? '' : `<p class="acta-ended"><span>${f.status === 'done' ? 'The meeting ended. The final transcript and notes are ready.' : f.status === 'interrupted' ? 'The live session stopped. The minutes finish when the recording device uploads the audio.' : 'The meeting ended. ElevenLabs and Cortex are writing the final transcript and notes.'}</span><a class="btn btn-primary btn-small" href="#/r/${f.id}">Open the recording</a></p>`);
+  setHtml($('#acta-ended'), live ? '' : `<p class="acta-ended"><span>${f.status === 'done' ? t('The meeting ended. The final transcript and notes are ready.') : f.status === 'interrupted' ? t('The live session stopped. The minutes finish when the recording device uploads the audio.') : t('The meeting ended. ElevenLabs and Cortex are writing the final transcript and notes.')}</span><a class="btn btn-primary btn-small" href="#/r/${f.id}">${t('Open the recording')}</a></p>`);
 
   // Transcript: sticks to the newest words unless the reader scrolled up.
   const stream = $('#acta-stream');
   const first = stream.dataset.h === undefined;
   const near = first || stream.scrollHeight - stream.scrollTop - stream.clientHeight < 80;
   const seen = paintActa.seen?.id === id ? paintActa.seen.n : parts.length;
-  const partial = live && f.live?.partial ? `<li class="is-partial"><p class="spk">Now <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></p><p>${esc(f.live.partial)}</p></li>` : '';
+  const partial = live && f.live?.partial ? `<li class="is-partial"><p class="spk">${t('Now')} <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></p><p>${esc(f.live.partial)}</p></li>` : '';
   setHtml(stream, parts.length || partial ? `<ol class="utterances acta-lines">${parts.map((u, i) => `<li${i >= seen ? ' class="is-new"' : ''}>
       <p class="spk ${speakerClass(u.speaker)}">${esc(spkName(f, u.speaker))} <time>${fmtDur(u.start)}</time></p><p>${esc(u.text)}</p></li>`).join('')}${partial}</ol>`
-    : live ? `<p class="muted acta-wait"><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span> Waiting for the first words…</p>` : '<p class="muted">Nothing was said yet.</p>');
+    : live ? `<p class="muted acta-wait"><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span> ${t('Waiting for the first words…')}</p>` : `<p class="muted">${t('Nothing was said yet.')}</p>`);
   paintActa.seen = { id, n: parts.length };
-  $('#acta-lines').textContent = parts.length ? `${parts.length} line${parts.length > 1 ? 's' : ''}` : '';
+  $('#acta-lines').textContent = parts.length ? tn(parts.length, '{n} line', '{n} lines') : '';
   if (near) stream.scrollTop = stream.scrollHeight;
   $('#acta-latest').hidden = near || !live;
 
   // Minutes: Cortex's live notes while it happens, the final ones afterwards.
   const n = f.notes;
   setHtml($('#acta-minutes'), n
-    ? `<p class="notes-meta">${n.kind === 'live' ? `<span class="chip chip-live"><i class="live" aria-hidden="true"></i>Live</span> updated ${fmtTime(n.at)} · refreshed every minute` : `<span class="chip chip-ok">Final</span> ${esc(n.model)} · ${fmtTime(n.at)}`}</p>${notesBody(n, parts, false, '')}`
-    : !state.notesEnabled ? '<p class="muted">AI notes are not set up on the server.</p>'
-    : f.notesStatus === 'failed' ? `<p class="error" role="alert">Cortex could not write the minutes: ${esc(f.notesError ?? 'unknown error')}</p>`
-    : `<p class="muted">${live ? 'Cortex writes the first minutes after about a minute of conversation: summary, key points, decisions and tasks.' : 'Cortex is writing the minutes…'}</p>${skeleton}`);
+    ? `<p class="notes-meta">${n.kind === 'live' ? `<span class="chip chip-live"><i class="live" aria-hidden="true"></i>${t('Live')}</span> ${t('updated {time} · refreshed every minute', { time: fmtTime(n.at) })}` : `<span class="chip chip-ok">${t('Final')}</span> ${esc(n.model)} · ${fmtTime(n.at)}`}</p>${notesBody(n, parts, false, '')}`
+    : !state.notesEnabled ? `<p class="muted">${t('AI notes are not set up on the server.')}</p>`
+    : f.notesStatus === 'failed' ? `<p class="error" role="alert">${t('Cortex could not write the minutes: {why}', { why: esc(tErr(f.notesError) ?? t('unknown error')) })}</p>`
+    : `<p class="muted">${live ? t('Cortex writes the first minutes after about a minute of conversation: summary, key points, decisions and tasks.') : t('Cortex is writing the minutes…')}</p>${skeleton}`);
   // On a phone only one pane shows: a dot on Minutes says they changed.
   const at = n?.at ?? 0;
   if (state.actaPane === 'minutes' || matchMedia('(min-width: 900px)').matches) state.actaSeen[id] = at;
@@ -791,11 +804,11 @@ function draw() {
   $('#record-fab').hidden = !!rec || !['', 'r', 'news'].includes(page);
   attachPlayer(page === 'r' ? id : null);
   follow(page === 'r' || page === 'live' ? id : null);
-  if (page === 'settings') navigator.storage?.estimate?.().then((e) => { const el = $('#storage'); if (el) el.textContent = `Using ${mb(e.usage)} of about ${mb(e.quota)} available on this device.`; });
+  if (page === 'settings') navigator.storage?.estimate?.().then((e) => { const el = $('#storage'); if (el) el.textContent = t('Using {used} of about {quota} available on this device.', { used: mb(e.usage), quota: mb(e.quota) }); });
   const r = (page === 'r' || page === 'live') && state.recordings.find((x) => x.id === id);
-  const title = r ? (page === 'live' ? `Live minutes: ${r.name}` : r.name) : { settings: 'Settings', help: 'Help', agents: 'Agents' }[page];
+  const title = r ? (page === 'live' ? t('Live minutes: {name}', { name: r.name }) : r.name) : { settings: t('Settings'), help: t('Help'), agents: t('Agents') }[page];
   document.title = title ? `${title} · Notes` : 'Notes';
-  $('#crumb').textContent = { settings: 'Settings', help: 'Help', agents: 'Agents', live: 'Live minutes' }[page] ?? (r ? r.name : 'Recordings');
+  $('#crumb').textContent = { settings: t('Settings'), help: t('Help'), agents: t('Agents'), live: t('Live minutes') }[page] ?? (r ? r.name : t('Recordings'));
 }
 
 // Background updates redraw the screen but keep what the user is typing, its cursor and focus.
@@ -853,7 +866,7 @@ function toast(msg, link) {
 }
 
 // Styled replacement for confirm(): resolves true when the main button is chosen.
-function ask({ title, text, html, ok = 'OK', cancel = 'Cancel', danger = false }) {
+function ask({ title, text, html, ok = t('OK'), cancel = t('Cancel'), danger = false }) {
   const d = $('#modal');
   $('#modal-title').textContent = title;
   $('#modal-body').innerHTML = html ?? `<p>${esc(text)}</p>`;
@@ -865,11 +878,11 @@ function ask({ title, text, html, ok = 'OK', cancel = 'Cancel', danger = false }
 
 function openNews() {
   $('#user-menu').hidePopover?.();
-  $('#news-body').innerHTML = state.changelog.length ? state.changelog.map((e, i) => `<article class="news${i === 0 ? ' is-latest' : ''}">
-      <p class="news-meta"><span class="chip chip-ok">v${esc(e.version)}</span> <time datetime="${esc(e.date)}">${new Date(e.date + 'T12:00').toLocaleDateString(undefined, { dateStyle: 'long' })}</time></p>
+  $('#news-body').innerHTML = state.changelog.length ? state.changelog.map(loc).map((e, i) => `<article class="news${i === 0 ? ' is-latest' : ''}">
+      <p class="news-meta"><span class="chip chip-ok">v${esc(e.version)}</span> <time datetime="${esc(e.date)}">${new Date(e.date + 'T12:00').toLocaleDateString(locale, { dateStyle: 'long' })}</time></p>
       <h3>${esc(e.title)}</h3>
       <ul>${e.items.map((it) => `<li><strong>${esc(it.title)}.</strong> ${esc(it.text)}</li>`).join('')}</ul></article>`).join('')
-    : '<p class="muted">Release notes are not available right now.</p>';
+    : `<p class="muted">${t('Release notes are not available right now.')}</p>`;
   if (!$('#news').open) $('#news').showModal();
   const latest = state.changelog[0]?.version;
   if (latest) store.set('seenVersion', latest);
@@ -888,24 +901,53 @@ function paintAccount() {
   $('#menu-initials').textContent = initials(state.me);
   $('#menu-name').textContent = personName(state.me);
   $('#menu-email').textContent = state.me;
-  $('#menu-version').textContent = `Notes ${VERSION} · powered by Memois`;
+  $('#menu-version').textContent = t('Notes {v} · powered by Memois', { v: VERSION });
 }
 
 const NICON = { live: ic('live', 'ic-live'), transcript: ic('transcript'), release: ic('bell') };
 const forMe = (n) => (n.to === null || n.to === state.me) && n.except !== state.me && state.prefs[n.kind] !== false;
 
+// Read = older than the last "mark all as read", or marked one by one since then (the server keeps both).
+const isUnread = (n) => n.at > state.notifs.seenAt && !state.notifs.readIds?.includes(n.id);
+// The server stores notices in English (agents read them too); the app shows them in its own language.
+function notifText(n) {
+  if (n.kind === 'live' && n.person) return { title: t('Live now'), body: t('{person} is recording: {name}', { person: n.person, name: n.name || t('a meeting') }) };
+  // In English the release notice keeps the words it was announced with.
+  const release = lang !== 'en' && n.kind === 'release' && state.changelog.find((e) => e.version === n.version);
+  if (release) return { title: loc(release).title, body: t('Version {v}. See what changed in What’s new.', { v: n.version }) };
+  return { title: t(n.title), body: n.body };
+}
 function paintBell() {
-  const unread = state.notifs.items.filter((n) => n.at > state.notifs.seenAt).length;
+  const unread = state.notifs.items.filter(isUnread).length;
   const b = $('#bell-badge');
   b.hidden = !unread;
   b.textContent = unread > 9 ? '9+' : unread;
-  $('#bell').setAttribute('aria-label', unread ? `Notifications, ${unread} unread` : 'Notifications');
+  $('#bell').setAttribute('aria-label', unread ? tn(unread, 'Notifications, {n} unread', 'Notifications, {n} unread') : t('Notifications'));
+  $('#bell-all').hidden = !unread;
+  bellList(); // cheap (50 at most), and keeps an open panel in step
 }
+const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 16.6 5.2 12.3 3.8 13.7l5.7 5.7L20.6 8.3l-1.4-1.4z"/></svg>';
 function bellList() {
   const items = state.notifs.items;
-  $('#bell-list').innerHTML = items.length ? `<ul class="notif-list">${items.map((n) => `<li><a class="notif${n.at > state.notifs.seenAt ? ' is-unread' : ''} notif-${esc(n.kind)}" href="${esc(n.url || '#/')}" data-notif>
-      <span class="notif-icon">${NICON[n.kind] ?? NICON.release}</span><span><strong>${esc(n.title)}</strong><span>${esc(n.body)}</span><time>${ago(n.at)}</time></span></a></li>`).join('')}</ul>`
-    : '<p class="empty-small">Nothing yet. You will see live meetings, ready transcripts and new versions here.</p>';
+  $('#bell-list').innerHTML = items.length ? `<ul class="notif-list">${items.map((n) => {
+    const x = notifText(n), unread = isUnread(n);
+    return `<li class="notif-row"><a class="notif${unread ? ' is-unread' : ''} notif-${esc(n.kind)}" href="${esc(n.url || '#/')}" data-notif="${esc(n.id)}">
+      <span class="notif-icon">${NICON[n.kind] ?? NICON.release}</span><span><strong>${esc(x.title)}</strong><span>${esc(x.body)}</span><time>${ago(n.at)}</time></span></a>
+      ${unread ? `<button class="icon-btn notif-read" type="button" data-action="notif-read" data-id="${esc(n.id)}" aria-label="${esc(t('Mark as read'))}" title="${esc(t('Mark as read'))}">${CHECK}</button>` : ''}</li>`;
+  }).join('')}</ul>`
+    : `<p class="empty-small">${t('Nothing yet. You will see live meetings, ready transcripts and new versions here.')}</p>`;
+}
+// id: one notice; none: all of them. Shown at once; put back if the server cannot save it.
+async function markRead(id) {
+  const before = state.notifs;
+  state.notifs = id ? { ...before, readIds: [...(before.readIds ?? []), id] }
+    : { ...before, seenAt: Math.max(Date.now(), ...before.items.map((n) => n.at)), readIds: [] };
+  paintBell();
+  try { await api.seen(id); } catch (err) {
+    state.notifs = before;
+    paintBell();
+    toast(err.api ? err.message : t('Could not save. Check your connection.'));
+  }
 }
 async function loadNotifs() {
   try { state.notifs = await api.notifications(); paintBell(); } catch { /* offline: keep the last ones */ }
@@ -919,11 +961,13 @@ function listenNotifs() {
     paintBell();
     if (n.kind === 'live' || n.kind === 'transcript') load().then(refresh);
     if (document.visibilityState === 'visible') {
-      if (n.kind === 'live') toast(n.body, { href: n.url, label: 'Follow live' });
-      if (n.kind === 'transcript' && parseRoute().id !== n.url?.split('/').pop()) toast(`${n.title}: ${n.body}`, { href: n.url, label: 'Open' });
-      if (n.kind === 'release') toast(n.title, { href: '#/news', label: "What's new" });
+      const x = notifText(n);
+      if (n.kind === 'live') toast(x.body, { href: n.url, label: t('Follow live') });
+      if (n.kind === 'transcript' && parseRoute().id !== n.url?.split('/').pop()) toast(`${x.title}: ${x.body}`, { href: n.url, label: t('Open') });
+      if (n.kind === 'release') toast(x.title, { href: '#/news', label: t("What's new") });
     } else if (n.kind !== 'release') {
-      notify(n.title, n.body, n.url);
+      const x = notifText(n);
+      notify(x.title, x.body, n.url);
     }
   });
 }
@@ -943,7 +987,7 @@ async function enableNotifications() {
   if (!canNotify()) return refresh();
   const p = await Notification.requestPermission();
   store.set('notify', p === 'granted');
-  toast(p === 'granted' ? 'Notifications are on.' : 'Notifications were not allowed.');
+  toast(p === 'granted' ? t('Notifications are on.') : t('Notifications were not allowed.'));
   refresh();
 }
 
@@ -969,12 +1013,12 @@ async function systemAudio() {
   try {
     display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' });
   } catch (err) {
-    toast(err.name === 'NotAllowedError' ? 'Sharing was cancelled. Nothing was recorded.' : `Could not capture the device sound: ${err.message}`);
+    toast(err.name === 'NotAllowedError' ? t('Sharing was cancelled. Nothing was recorded.') : t('Could not capture the device sound: {why}', { why: err.message }));
     return null;
   }
   if (!display.getAudioTracks().length) {
     display.getTracks().forEach((t) => t.stop());
-    toast('No sound was shared. Choose the tab or screen with the call and turn on “Share audio”.');
+    toast(t('No sound was shared. Choose the tab or screen with the call and turn on “Share audio”.'));
     return null;
   }
   return display;
@@ -983,7 +1027,7 @@ async function systemAudio() {
 async function startRecording(withSystem) {
   closeSource();
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    return toast('Recording needs a secure (https) connection and an up-to-date browser.');
+    return toast(t('Recording needs a secure (https) connection and an up-to-date browser.'));
   }
   // The audio graph is created during the tap, before the share picker, so the browser lets it run (as Matrix does).
   const ctx = new AudioContext();
@@ -996,7 +1040,7 @@ async function startRecording(withSystem) {
   } catch (err) {
     display?.getTracks().forEach((t) => t.stop());
     ctx.close();
-    return toast(err.name === 'NotAllowedError' ? 'Microphone access was denied. Allow it in your browser settings and try again.' : `Could not use the microphone: ${err.message}`);
+    return toast(err.name === 'NotAllowedError' ? t('Microphone access was denied. Allow it in your browser settings and try again.') : t('Could not use the microphone: {why}', { why: err.message }));
   }
   // bus = everything being recorded (microphone + shared sound). It feeds the file, the orb and the live transcript.
   const bus = ctx.createGain();
@@ -1014,7 +1058,7 @@ async function startRecording(withSystem) {
   const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
   const mr = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   const now = new Date();
-  const r = { id: crypto.randomUUID(), createdAt: now.getTime(), name: `Meeting ${fmtDate(now)}`, autoName: true, durationMs: 0, mimeType: mr.mimeType || mimeType || 'audio/webm', status: 'recording', source: display ? 'mic+system' : 'mic' };
+  const r = { id: crypto.randomUUID(), createdAt: now.getTime(), name: t('Meeting {date}', { date: fmtDate(now) }), autoName: true, durationMs: 0, mimeType: mr.mimeType || mimeType || 'audio/webm', status: 'recording', source: display ? 'mic+system' : 'mic' };
   await db.put(r);
   rec = {
     mr, stream, mic, display, ctx, an, r, seq: 0, startedAt: performance.now(), pending: Promise.resolve(), lastSound: performance.now(), level: 0,
@@ -1026,8 +1070,8 @@ async function startRecording(withSystem) {
     const seq = cur.seq++;
     cur.pending = cur.pending.then(() => db.putChunk(r.id, seq, ev.data));
   };
-  mic.getAudioTracks()[0]?.addEventListener('ended', () => stopRecording('The microphone stopped, maybe another app took it. What was recorded is saved.'));
-  display?.getAudioTracks()[0]?.addEventListener('ended', () => stopRecording('Screen sharing stopped, so the recording stopped too. What was recorded is saved.'));
+  mic.getAudioTracks()[0]?.addEventListener('ended', () => stopRecording(t('The microphone stopped, maybe another app took it. What was recorded is saved.')));
+  display?.getAudioTracks()[0]?.addEventListener('ended', () => stopRecording(t('Screen sharing stopped, so the recording stopped too. What was recorded is saved.')));
   mr.start(1000);
   openRecorder();
   startLive(ctx, bus, cur.startedAt, {
@@ -1065,7 +1109,7 @@ function watchOwnNotes(cur) {
     if (rec !== cur) return;
     cur.names = r.speakerNames ?? {};
     paintLive();
-    if (r.notes) $('#live-notes').innerHTML = `<p class="notes-meta">Updated ${new Date(r.notes.at).toLocaleTimeString(undefined, { timeStyle: 'short' })}</p>${notesBody(r.notes, [], false, '')}`;
+    if (r.notes) $('#live-notes').innerHTML = `<p class="notes-meta">${t('Updated {time}', { time: new Date(r.notes.at).toLocaleTimeString(locale, { timeStyle: 'short' }) })}</p>${notesBody(r.notes, [], false, '')}`;
   });
 }
 
@@ -1076,15 +1120,15 @@ function paintLive() {
   const parts = [...rec.live.segments.values()].sort((a, b) => a.i - b.i).flatMap((s) => s.parts);
   box.innerHTML = parts.length || rec.live.partial
     ? parts.map((p) => `<p><span class="spk ${speakerClass(p.speaker)}">${esc(rec.names?.[p.speaker] ?? p.speaker ?? '·')}</span> ${esc(p.text)}</p>`).join('') + (rec.live.partial ? `<p class="is-partial">${esc(rec.live.partial)}</p>` : '')
-    : '<p class="muted">Start talking: the words appear here as they are said.</p>';
+    : `<p class="muted">${t('Start talking: the words appear here as they are said.')}</p>`;
   if (near) box.scrollTop = box.scrollHeight;
 }
 function paintLiveState(why) {
   const s = rec?.live.state;
   const el = $('#live-state');
   el.className = `chip ${s === 'on' ? 'chip-live' : s === 'off' ? 'chip-warn' : 'chip-busy'}`;
-  el.innerHTML = s === 'on' ? '<i class="live" aria-hidden="true"></i>Live' : s === 'off' ? 'Off' : 'Connecting…';
-  if (s === 'off') $('#live-text').insertAdjacentHTML('beforeend', `<p class="hint">The live preview is not available${why ? ` (${esc(why)})` : ''}. The recording continues and the full transcript arrives after you stop.</p>`);
+  el.innerHTML = s === 'on' ? `<i class="live" aria-hidden="true"></i>${t('Live')}` : s === 'off' ? t('Off') : t('Connecting…');
+  if (s === 'off') $('#live-text').insertAdjacentHTML('beforeend', `<p class="hint">${why ? t('The live preview is not available ({why}). The recording continues and the full transcript arrives after you stop.', { why: esc(tErr(why)) }) : t('The live preview is not available. The recording continues and the full transcript arrives after you stop.')}</p>`);
 }
 
 function openRecorder() {
@@ -1093,9 +1137,9 @@ function openRecorder() {
   $('#record-fab').hidden = true;
   $('#rec-hint').classList.remove('is-warn');
   $('#rec-hint').textContent = recHint();
-  $('#rec-title').lastChild.textContent = rec.display ? 'Recording mic + device sound' : 'Recording';
-  $('#live-text').innerHTML = '<p class="muted">Start talking: the words appear here as they are said.</p>';
-  $('#live-notes').innerHTML = state.notesEnabled ? '<p class="muted">The summary, key points and tasks appear after the first minute of conversation.</p>' : '<p class="muted">AI notes are not set up on the server.</p>';
+  $('#rec-title').lastChild.textContent = rec.display ? t('Recording mic + device sound') : t('Recording');
+  $('#live-text').innerHTML = `<p class="muted">${t('Start talking: the words appear here as they are said.')}</p>`;
+  $('#live-notes').innerHTML = `<p class="muted">${state.notesEnabled ? t('The summary, key points and tasks appear after the first minute of conversation.') : t('AI notes are not set up on the server.')}</p>`;
   paintLiveState();
   $('#recorder .btn-stop').focus();
   keepAwake();
@@ -1118,13 +1162,13 @@ function openRecorder() {
     const silent = performance.now() - cur.lastSound > 10000;
     const hint = $('#rec-hint');
     hint.classList.toggle('is-warn', silent);
-    hint.textContent = silent ? 'No sound for 10 seconds. Check that the microphone is not covered or muted.' : recHint();
+    hint.textContent = silent ? t('No sound for 10 seconds. Check that the microphone is not covered or muted.') : recHint();
   }, 500);
 }
 
-const recHint = () => rec?.display ? 'Recording your microphone and the shared tab or screen. Keep sharing until you stop.'
-  : isMobile() ? 'Keep Notes open while you record. Phones only record the microphone: put calls on speaker.'
-  : 'Keep Notes open while you record. The screen stays on.';
+const recHint = () => rec?.display ? t('Recording your microphone and the shared tab or screen. Keep sharing until you stop.')
+  : isMobile() ? t('Keep Notes open while you record. Phones only record the microphone: put calls on speaker.')
+  : t('Keep Notes open while you record. The screen stays on.');
 
 async function keepAwake() {
   try { if (rec) rec.wake = await navigator.wakeLock?.request('screen'); } catch { /* not supported or not allowed */ }
@@ -1160,18 +1204,18 @@ async function stopRecording(reason) {
   delete r.liveSent;
   const saved = await seal(r);
   await load({ remote: false });
-  if (!saved) { draw(); return toast('Nothing was recorded.'); }
+  if (!saved) { draw(); return toast(t('Nothing was recorded.')); }
   navigator.storage?.persist?.();
   location.hash = '#/r/' + r.id;
   draw();
-  toast(reason || (navigator.onLine ? 'Recording saved. Uploading it; the transcript and notes follow.' : 'Recording saved on this device. It uploads when you are back online.'));
-  if (reason && document.visibilityState === 'hidden') notify('Recording stopped', reason, r.id);
+  toast(reason || (navigator.onLine ? t('Recording saved. Uploading it; the transcript and notes follow.') : t('Recording saved on this device. It uploads when you are back online.')));
+  if (reason && document.visibilityState === 'hidden') notify(t('Recording stopped'), reason, r.id);
   uploadLocal(r.id);
 }
 
 async function discardRecording() {
   if (!rec || rec.stopping) return;
-  if (!(await ask({ title: 'Discard this recording?', text: 'The audio and the live transcript will be deleted for everyone.', ok: 'Discard', danger: true }))) return;
+  if (!(await ask({ title: t('Discard this recording?'), text: t('The audio and the live transcript will be deleted for everyone.'), ok: t('Discard'), danger: true }))) return;
   if (!rec || rec.stopping) return;
   rec.stopping = true;
   const cur = await endSession();
@@ -1180,18 +1224,18 @@ async function discardRecording() {
   await load({ remote: false });
   draw();
   $('#record-fab').focus();
-  toast('Recording discarded.');
+  toast(t('Recording discarded.'));
 }
 
 // ---------- tour ----------
 
 const TOUR = [
-  { el: '#record-fab', title: 'Record', text: 'Tap the red orb to record a meeting. On a computer you can add the sound of a call. Your teammates can follow it live.' },
-  { el: '[data-tour=search]', title: 'Search everything', text: 'Find any recording by its name, a word in the transcript or the person who made it.' },
-  { el: '.filters', title: 'Filters', text: 'Narrow the list by person, date and status. Recordings come newest first, grouped by day, a page at a time.' },
-  { el: '#bell', title: 'Notifications', text: 'Live meetings, ready transcripts and new versions of Notes.' },
-  { el: '#avatar', title: 'Your menu', text: "What's new, this tour, settings and sign out." },
-  { el: '[data-tab=agents]', title: 'Agents', text: 'Give an agent a read-only token so it can follow meetings live.' },
+  { el: '#record-fab', title: t('Record'), text: t('Tap the red orb to record a meeting. On a computer you can add the sound of a call. Your teammates can follow it live.') },
+  { el: '[data-tour=search]', title: t('Search everything'), text: t('Find any recording by its name, a word in the transcript or the person who made it.') },
+  { el: '.filters', title: t('Filters'), text: t('Narrow the list by person, date and status. Recordings come newest first, grouped by day, a page at a time.') },
+  { el: '#bell', title: t('Notifications'), text: t('Live meetings, ready transcripts and new versions of Notes. Mark them as read one by one or all at once.') },
+  { el: '#avatar', title: t('Your menu'), text: t("What's new, this tour, settings and sign out.") },
+  { el: '[data-tab=agents]', title: t('Agents'), text: t('Give an agent a read-only token so it can follow meetings live.') },
 ];
 let tourIndex = -1;
 
@@ -1216,10 +1260,10 @@ function showStep(i) {
   const b = target.getBoundingClientRect();
   const P = 6;
   Object.assign($('#tour-spot').style, { left: `${b.left - P}px`, top: `${b.top - P}px`, width: `${b.width + P * 2}px`, height: `${b.height + P * 2}px` });
-  $('#tour-step').textContent = `${i + 1} of ${visible.length}`;
+  $('#tour-step').textContent = t('{i} of {n}', { i: i + 1, n: visible.length });
   $('#tour-title').textContent = visible[i].title;
   $('#tour-text').textContent = visible[i].text;
-  $('#tour-next').textContent = i === visible.length - 1 ? 'Done' : 'Next';
+  $('#tour-next').textContent = i === visible.length - 1 ? t('Done') : t('Next');
   $('#tour').hidden = false;
   const card = $('#tour-card');
   const c = card.getBoundingClientRect();
@@ -1245,7 +1289,7 @@ async function install() {
   p.prompt();
   const { outcome } = await p.userChoice;
   state.installPrompt = null;
-  if (outcome !== 'accepted') toast('You can install Notes later from Settings.');
+  if (outcome !== 'accepted') toast(t('You can install Notes later from Settings.'));
   refresh();
 }
 
@@ -1271,14 +1315,14 @@ function registerServiceWorker() {
 // host is outside its scope, so the phone would show it with the browser's address bar.
 async function moveHost() {
   if (!location.hostname.startsWith('memois.') || isStandalone()) return;
-  if ((await db.all()).length) return toast('Notes now lives at notes.internal.themindfactory.es. This device moves there once its recordings upload.');
+  if ((await db.all()).length) return toast(t('Notes now lives at notes.internal.themindfactory.es. This device moves there once its recordings upload.'));
   location.replace(location.href.replace('//memois.', '//notes.'));
 }
 
 async function audioFile(id) {
   const r = state.recordings.find((x) => x.id === id);
   const blob = r && (await audioBlob(id).catch(() => null));
-  if (!blob) { toast('The audio file is missing.'); return null; }
+  if (!blob) { toast(t('The audio file is missing.')); return null; }
   const ext = r.mimeType.includes('mp4') ? 'm4a' : 'webm';
   return new File([blob], `${r.name.replace(/[\\/:*?"<>|]+/g, '-')}.${ext}`, { type: r.mimeType.split(';')[0] });
 }
@@ -1286,25 +1330,26 @@ async function audioFile(id) {
 // Sharing needs a fresh tap, and fetching a long recording can outlast it (the browser then refuses
 // silently). So: "Preparing…" while it downloads; if the tap has expired by then, the button turns into
 // "Ready: tap to share" and the next tap shares straight away.
-const READY = 'Ready: tap to share';
+const READY = t('Ready: tap to share');
 const ready = new Map(); // 'action:id' -> { payloads, files, text }
 function label(el, text) {
   const b = document.querySelector(`[data-action="${el.dataset.action}"][data-id="${el.dataset.id}"] .lbl`);
   if (!b) return;
   b.dataset.label ??= b.textContent;
   b.textContent = text ?? b.dataset.label;
+  b.parentElement.classList.toggle('is-busy', text != null);
 }
 async function shareOrDownload(el, prepare) {
   const key = `${el.dataset.action}:${el.dataset.id}`;
   let p = ready.get(key);
   if (!p) {
-    label(el, 'Preparing…');
+    label(el, t('Preparing…'));
     p = await prepare();
     if (!p) return label(el, null);
     if (navigator.userActivation && !navigator.userActivation.isActive && p.payloads.some((d) => navigator.canShare?.(d))) {
       ready.set(key, p);
       label(el, READY);
-      return toast('Ready. Tap again to share it.');
+      return toast(t('Ready. Tap again to share it.'));
     }
   }
   ready.delete(key);
@@ -1312,13 +1357,13 @@ async function shareOrDownload(el, prepare) {
     if (!navigator.canShare?.(data)) continue;
     try { await navigator.share(data); return label(el, null); } catch (e) {
       if (e.name === 'AbortError') return label(el, null);
-      if (e.name === 'NotAllowedError') { ready.set(key, p); label(el, READY); return toast('Ready. Tap again to share it.'); }
+      if (e.name === 'NotAllowedError') { ready.set(key, p); label(el, READY); return toast(t('Ready. Tap again to share it.')); }
     }
   }
   label(el, null);
   p.files.forEach(download);
-  if (!p.text) return toast('Audio saved to your downloads.');
-  try { await navigator.clipboard.writeText(p.text); toast('Audio and notes downloaded. The text is also copied.'); } catch { toast('Audio and notes downloaded.'); }
+  if (!p.text) return toast(t('Audio saved to your downloads.'));
+  try { await navigator.clipboard.writeText(p.text); toast(t('Audio and notes downloaded. The text is also copied.')); } catch { toast(t('Audio and notes downloaded.')); }
 }
 
 function download(file) {
@@ -1331,13 +1376,13 @@ function shareText(r, f) {
   const n = f.notes;
   const out = [r.name, fmtDate(r.createdAt), ''];
   if (n) {
-    out.push('SUMMARY', n.summary, '');
-    if (n.keyPoints.length) out.push('KEY POINTS', ...n.keyPoints.map((k) => `- ${k}`), '');
-    if (n.decisions.length) out.push('DECISIONS', ...n.decisions.map((d) => `- ${d.text}`), '');
-    if (n.tasks.length) out.push('TASKS', ...n.tasks.map((t) => `- ${t.title}${t.owner ? ` (${t.owner})` : ''}${t.due ? `, due ${t.due}` : ''}`), '');
+    out.push(t('SUMMARY'), n.summary, '');
+    if (n.keyPoints.length) out.push(t('KEY POINTS'), ...n.keyPoints.map((k) => `- ${k}`), '');
+    if (n.decisions.length) out.push(t('DECISIONS'), ...n.decisions.map((d) => `- ${d.text}`), '');
+    if (n.tasks.length) out.push(t('TASKS'), ...n.tasks.map((k) => `- ${k.title}${k.owner ? ` (${k.owner})` : ''}${k.due ? `, ${t('due {date}', { date: k.due })}` : ''}`), '');
   }
   const parts = partsOf(f);
-  out.push('TRANSCRIPT', parts.length ? parts.map((u) => `[${fmtDur(u.start)}] ${spkName(f, u.speaker)}: ${u.text}`).join('\n\n') : f.transcript?.text ?? '');
+  out.push(t('TRANSCRIPT'), parts.length ? parts.map((u) => `[${fmtDur(u.start)}] ${spkName(f, u.speaker)}: ${u.text}`).join('\n\n') : f.transcript?.text ?? '');
   return out.join('\n');
 }
 
@@ -1359,11 +1404,11 @@ const actions = {
   stop: () => stopRecording(),
   discard: discardRecording,
   transcribe: async (el) => {
-    if (!navigator.onLine) return toast('You are offline. Transcribe when you are back online.');
-    try { await merge(await api.transcribe(el.dataset.id)); } catch (err) { toast(err.api ? err.message : 'Could not reach the TMF server. Try again.'); }
+    if (!navigator.onLine) return toast(t('You are offline. Transcribe when you are back online.'));
+    try { await merge(await api.transcribe(el.dataset.id)); } catch (err) { toast(err.api ? err.message : t('Could not reach the TMF server. Try again.')); }
   },
   notes: async (el) => {
-    try { await merge(await api.notes(el.dataset.id)); } catch (err) { toast(err.api ? err.message : 'Could not reach the TMF server. Try again.'); }
+    try { await merge(await api.notes(el.dataset.id)); } catch (err) { toast(err.api ? err.message : t('Could not reach the TMF server. Try again.')); }
   },
   upload: (el) => uploadLocal(el.dataset.id),
   seek: (el) => player.p?.seek(Number(el.dataset.ms)),
@@ -1381,7 +1426,7 @@ const actions = {
   share: (el) => shareOrDownload(el, async () => {
     const r = state.recordings.find((x) => x.id === el.dataset.id);
     const f = { ...r, ...(state.full[r?.id] ?? {}) };
-    if (!f.transcript) { toast('The transcript is still loading. Try again in a moment.'); return null; }
+    if (!f.transcript) { toast(t('The transcript is still loading. Try again in a moment.')); return null; }
     const text = shareText(r, f);
     const file = await audioFile(r.id);
     if (!file) return null;
@@ -1390,48 +1435,50 @@ const actions = {
   }),
   async delete(el) {
     const r = state.recordings.find((x) => x.id === el.dataset.id);
-    if (!r || !(await ask({ title: 'Delete this recording?', text: `“${r.name}”, its transcript and notes will be deleted for everyone at TMF. This cannot be undone.`, ok: 'Delete', danger: true }))) return;
+    if (!r || !(await ask({ title: t('Delete this recording?'), text: t('“{name}”, its transcript and notes will be deleted for everyone at TMF. This cannot be undone.', { name: r.name }), ok: t('Delete'), danger: true }))) return;
     try {
       if (r.local) await db.remove(r.id);
       else { await api.remove(r.id); state.server = state.server.filter((x) => x.id !== r.id); }
-    } catch (err) { return toast(err.api ? err.message : 'Could not reach the TMF server. Try again.'); }
+    } catch (err) { return toast(err.api ? err.message : t('Could not reach the TMF server. Try again.')); }
     await load({ remote: false });
     location.hash = '#/';
-    toast('Recording deleted.');
+    toast(t('Recording deleted.'));
   },
   async 'create-token'() {
-    const name = $('#token-name').value.trim() || 'Agent';
+    const name = $('#token-name').value.trim() || t('Agent');
     try {
-      const t = await api.createToken(name);
-      state.tokens = [...(state.tokens ?? []), t];
+      const tk = await api.createToken(name);
+      state.tokens = [...(state.tokens ?? []), tk];
       refresh();
       await ask({
-        title: 'Your new token', ok: 'Done', cancel: null,
-        html: `<p>Copy it now: Notes only shows it once. Give it to the agent as an environment variable.</p>
-          <label class="sr-only" for="new-token">Token</label><input id="new-token" class="mono-input" type="text" readonly value="${esc(t.token)}">
-          <button class="btn btn-ghost btn-small" type="button" data-action="copy-token">Copy</button>`,
+        title: t('Your new token'), ok: t('Done'), cancel: null,
+        html: `<p>${t('Copy it now: Notes only shows it once. Give it to the agent as an environment variable.')}</p>
+          <label class="sr-only" for="new-token">${t('Token')}</label><input id="new-token" class="mono-input" type="text" readonly value="${esc(tk.token)}">
+          <button class="btn btn-ghost btn-small" type="button" data-action="copy-token">${t('Copy')}</button>`,
       });
-    } catch (err) { toast(err.api ? err.message : 'Could not reach the TMF server. Try again.'); }
+    } catch (err) { toast(err.api ? err.message : t('Could not reach the TMF server. Try again.')); }
   },
   async 'copy-token'() {
     const input = $('#new-token');
-    try { await navigator.clipboard.writeText(input.value); toast('Token copied.'); } catch { input.select(); }
+    try { await navigator.clipboard.writeText(input.value); toast(t('Token copied.')); } catch { input.select(); }
   },
   async 'revoke-token'(el) {
-    if (!(await ask({ title: 'Revoke this token?', text: `Agents using “${el.dataset.name}” lose access straight away.`, ok: 'Revoke', danger: true }))) return;
-    try { await api.revokeToken(el.dataset.id); state.tokens = state.tokens.filter((t) => t.id !== el.dataset.id); refresh(); toast('Token revoked.'); } catch (err) { toast(err.api ? err.message : 'Could not reach the TMF server. Try again.'); }
+    if (!(await ask({ title: t('Revoke this token?'), text: t('Agents using “{name}” lose access straight away.', { name: el.dataset.name }), ok: t('Revoke'), danger: true }))) return;
+    try { await api.revokeToken(el.dataset.id); state.tokens = state.tokens.filter((k) => k.id !== el.dataset.id); refresh(); toast(t('Token revoked.')); } catch (err) { toast(err.api ? err.message : t('Could not reach the TMF server. Try again.')); }
   },
   'notify-on': enableNotifications,
   'notify-no': () => { store.set('notifyAsked', true); refresh(); },
   'notify-off': () => { store.set('notify', false); refresh(); },
-  'notify-test': () => notify('Notes', 'Notifications are working.', '#/settings'),
+  'notify-test': () => notify('Notes', t('Notifications are working.'), '#/settings'),
+  'notif-read': (el) => markRead(el.dataset.id),
+  'notif-read-all': () => markRead(null),
   install,
   'dismiss-install': () => { store.set('installDismissed', true); refresh(); },
   tour: startTour,
   'tour-next': () => showStep(tourIndex + 1),
   'tour-end': endTour,
   update() {
-    if (rec) return toast('Finish the recording first, then update.');
+    if (rec) return toast(t('Finish the recording first, then update.'));
     state.waiting?.postMessage('skipWaiting');
   },
 };
@@ -1449,6 +1496,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close-menu]')) $('#user-menu').hidePopover?.();
   const n = e.target.closest('[data-notif]');
   if (n) {
+    if (state.notifs.items.some((x) => x.id === n.dataset.notif && isUnread(x))) markRead(n.dataset.notif);
     $('#bell-panel').hidePopover?.();
     if (n.getAttribute('href') === '#/news') { e.preventDefault(); openNews(); }
   }
@@ -1464,29 +1512,30 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('input', (e) => {
-  const t = e.target;
+  const el = e.target;
   const { id } = parseRoute();
-  if (t.id === 'q') { state.q = t.value; state.pg = 1; renderList(); }
-  if (t.id === 'dq') {
-    state.dq = t.value;
+  if (el.id === 'q') { state.q = el.value; state.pg = 1; renderList(); }
+  if (el.id === 'dq') {
+    state.dq = el.value;
     const r = state.recordings.find((x) => x.id === id);
     if (r) $('#d-panels').innerHTML = panelsHtml({ ...r, ...(state.full[r.id] ?? {}), local: r.local });
   }
 });
 
 document.addEventListener('change', (e) => {
-  const t = e.target;
-  if (t.dataset.pref) {
-    const k = t.dataset.pref, prev = state.prefs;
-    state.prefs = { ...prev, [k]: t.checked };
-    t.disabled = true;
-    api.savePrefs({ [k]: t.checked })
-      .then((p) => { state.prefs = p; loadNotifs(); toast('Notification settings saved.'); },
-        (err) => { state.prefs = prev; t.checked = !!prev[k]; toast(err.api ? err.message : 'Could not save. Check your connection.'); })
-      .finally(() => { t.disabled = false; });
+  const el = e.target;
+  if (el.dataset.pref) {
+    const k = el.dataset.pref, prev = state.prefs;
+    state.prefs = { ...prev, [k]: el.checked };
+    el.disabled = true;
+    api.savePrefs({ [k]: el.checked })
+      .then((p) => { state.prefs = p; loadNotifs(); toast(t('Notification settings saved.')); },
+        (err) => { state.prefs = prev; el.checked = !!prev[k]; toast(err.api ? err.message : t('Could not save. Check your connection.')); })
+      .finally(() => { el.disabled = false; });
   }
-  if (t.dataset.filter) { state.f = { ...state.f, [t.dataset.filter]: t.value }; store.set('filters', state.f); state.pg = 1; renderList(); }
-  if (t.id === 'name') api.rename(t.dataset.id, t.value.trim() || 'Untitled meeting').then(merge, (err) => toast(err.api ? err.message : 'Could not rename. Check your connection.'));
+  if (el.dataset.filter) { state.f = { ...state.f, [el.dataset.filter]: el.value }; store.set('filters', state.f); state.pg = 1; renderList(); }
+  if (el.id === 'name') api.rename(el.dataset.id, el.value.trim() || t('Untitled meeting')).then(merge, (err) => toast(err.api ? err.message : t('Could not rename. Check your connection.')));
+  if (el.id === 'lang' && el.value !== lang) { setLang(el.value); location.reload(); }
 });
 
 document.addEventListener('focusout', () => {
@@ -1507,15 +1556,6 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-$('#bell-panel').addEventListener('toggle', (e) => {
-  if (e.newState !== 'open') return;
-  bellList();
-  if (state.notifs.items.some((n) => n.at > state.notifs.seenAt)) {
-    api.seen().catch(() => {});
-    state.notifs.seenAt = Date.now();
-    setTimeout(paintBell, 400);
-  }
-});
 $('#news').addEventListener('close', () => { if (parseRoute().page === 'news') history.replaceState(null, '', '#/'); });
 
 addEventListener('resize', () => { if (!$('#tour').hidden) showStep(tourIndex); });
@@ -1524,7 +1564,7 @@ addEventListener('online', async () => { await load(); refresh(); uploadPending(
 addEventListener('offline', refresh);
 addEventListener('beforeunload', (e) => { if (rec) e.preventDefault(); });
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.installPrompt = e; refresh(); });
-addEventListener('appinstalled', () => { state.installPrompt = null; toast('Notes is installed.'); refresh(); });
+addEventListener('appinstalled', () => { state.installPrompt = null; toast(t('Notes is installed.')); refresh(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (rec) return keepAwake();
@@ -1534,7 +1574,11 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------- start ----------
 
+// The changelog keeps each entry in both languages: { version, date, es: { title, items }, en: { … } }.
+const loc = (e) => ({ ...e, ...(e[lang] ?? e.en) });
+
 async function init() {
+  translateStatic(document.documentElement);
   let recovered = 0;
   for (const r of await db.all()) {
     if (r.status === 'recording' && (await seal(r, true))) recovered++;
@@ -1547,7 +1591,7 @@ async function init() {
   draw();
   orb($('#record-fab canvas'), { dots: 260 });
   living($('#ambient'), { scale: 0.16, calm: 0, speed: 0.7 }); // the blurred backdrop of every screen
-  if (recovered) toast(recovered === 1 ? 'Recovered an unfinished recording.' : `Recovered ${recovered} unfinished recordings.`);
+  if (recovered) toast(tn(recovered, 'Recovered an unfinished recording.', 'Recovered {n} unfinished recordings.'));
   registerServiceWorker();
   uploadPending();
   loadNotifs();
@@ -1556,6 +1600,7 @@ async function init() {
   fetch('changelog.json').then((r) => r.json()).then((c) => {
     state.changelog = c;
     updateDot();
+    paintBell(); // release notices take their title from the changelog
     if (parseRoute().page === 'news') openNews();
   }).catch(() => {});
   if (parseRoute().page === 'agents') api.tokens().then((t) => { state.tokens = t; refresh(); }, () => {});

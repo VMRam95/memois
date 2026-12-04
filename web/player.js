@@ -1,5 +1,6 @@
 // The Notes audio player: one <audio> behind our own controls (play, ±15 s, scrubber, time, speed).
 // The element is kept across re-renders so playback never stops when the screen updates.
+import { t } from './i18n.js';
 const fmt = (s) => {
   s = Math.max(0, Math.floor(s || 0));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
@@ -15,13 +16,13 @@ export function createPlayer(fallbackMs, onTime) {
   const el = document.createElement('div');
   el.className = 'player';
   el.setAttribute('role', 'group');
-  el.setAttribute('aria-label', 'Audio player');
-  el.innerHTML = `<button class="pl-play" type="button" aria-label="Play" disabled>${ICON.play}</button>
-    <button class="pl-skip" type="button" data-skip="-15" aria-label="Back 15 seconds">−15</button>
-    <div class="pl-track"><input class="pl-range" type="range" min="0" max="1000" value="0" step="1" aria-label="Position" disabled>
+  el.setAttribute('aria-label', t('Audio player'));
+  el.innerHTML = `<button class="pl-play" type="button" aria-label="${t('Play')}" disabled>${ICON.play}</button>
+    <button class="pl-skip" type="button" data-skip="-15" aria-label="${t('Back 15 seconds')}">−15</button>
+    <div class="pl-track"><input class="pl-range" type="range" min="0" max="1000" value="0" step="1" aria-label="${t('Position')}" disabled>
       <p class="pl-times"><span class="pl-cur">0:00</span><span class="pl-dur">${fmt(fallbackMs / 1000)}</span></p></div>
-    <button class="pl-skip" type="button" data-skip="15" aria-label="Forward 15 seconds">+15</button>
-    <button class="pl-rate" type="button" aria-label="Playback speed 1×">1×</button>`;
+    <button class="pl-skip" type="button" data-skip="15" aria-label="${t('Forward 15 seconds')}">+15</button>
+    <button class="pl-rate" type="button" aria-label="${t('Playback speed {rate}×', { rate: 1 })}">1×</button>`;
   const audio = new Audio();
   audio.preload = 'metadata';
   const $ = (s) => el.querySelector(s);
@@ -39,7 +40,7 @@ export function createPlayer(fallbackMs, onTime) {
   const state = () => {
     const on = !audio.paused;
     play.innerHTML = on ? ICON.pause : ICON.play;
-    play.setAttribute('aria-label', on ? 'Pause' : 'Play');
+    play.setAttribute('aria-label', on ? t('Pause') : t('Play'));
     el.classList.toggle('is-playing', on);
   };
   audio.addEventListener('timeupdate', () => { paint(); onTime?.(audio.currentTime * 1000); });
@@ -61,7 +62,7 @@ export function createPlayer(fallbackMs, onTime) {
   $('.pl-rate').addEventListener('click', (e) => {
     audio.playbackRate = RATES[(RATES.indexOf(audio.playbackRate) + 1) % RATES.length];
     e.currentTarget.textContent = `${audio.playbackRate}×`;
-    e.currentTarget.setAttribute('aria-label', `Playback speed ${audio.playbackRate}×`);
+    e.currentTarget.setAttribute('aria-label', t('Playback speed {rate}×', { rate: audio.playbackRate }));
   });
   range.addEventListener('input', () => { dragging = true; range.style.setProperty('--p', `${range.value / 10}%`); $('.pl-cur').textContent = fmt((range.value / 1000) * dur()); });
   range.addEventListener('change', () => { dragging = false; audio.currentTime = (range.value / 1000) * dur(); });
