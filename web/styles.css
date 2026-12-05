@@ -64,7 +64,9 @@ body {
 }
 /* Matrix's living field, blurred, behind every screen (living.js). One low-resolution canvas:
    the cost does not depend on how many panels sit on top, and panels go translucent without backdrop-filter. */
-.ambient { position: fixed; inset: -6%; z-index: -1; width: 112%; height: 112%; filter: blur(42px) saturate(1.25); opacity: 0.9; pointer-events: none; }
+/* The backdrop bleeds past the edges for its blur; the wrapper clips it so it never widens the page. */
+.ambient-wrap { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.ambient { position: absolute; inset: -6%; width: 112%; height: 112%; filter: blur(42px) saturate(1.25); opacity: 0.9; pointer-events: none; }
 h1, h2 { line-height: 1.2; margin: 0; }
 h1 { font-size: clamp(1.75rem, 6vw, 2.25rem); font-weight: 500; letter-spacing: -0.035em; }
 h2 { font-size: 1.0625rem; font-weight: 550; letter-spacing: -0.015em; }
@@ -789,3 +791,20 @@ mark { background: color-mix(in srgb, var(--warn-fg) 30%, transparent); color: v
 .ptr { position: fixed; top: calc(var(--safe-t) + 64px); left: 50%; z-index: 40; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg); opacity: .55; transform: translate(-50%, calc(var(--pull, 0px) - 40px)); transition: opacity 150ms; pointer-events: none; }
 .ptr.is-ready, .ptr.is-busy { opacity: 1; }
 .ptr.is-busy { transform: translate(-50%, 16px); transition: transform 200ms var(--ease-out); }
+
+/* ---------- live 2.2: names, viewers, pause, spend, requests to Cortex ---------- */
+.spk-name { padding: 0; border: 0; background: none; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; text-decoration: underline dotted transparent; text-underline-offset: 3px; }
+.spk-name:hover, .spk-name:focus-visible { text-decoration-color: currentColor; }
+.acta-who .spk-name { display: block; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acta-live { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; }
+.acta-live:empty { display: none; }
+.usage { flex-basis: 100%; margin: 2px 0 0; font-family: var(--font-mono); font-size: 11px; line-height: 1.5; color: var(--muted); }
+.usage strong { color: var(--text-2); font-weight: 500; margin-right: 4px; }
+dd .usage { margin: 0; font-size: 12px; }
+.acta-lines li.acta-event { border: 0; padding: 0; font-family: var(--font-mono); font-size: 11px; color: var(--muted); text-align: center; }
+.notes-busy { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; color: var(--text-2); font-size: .875rem; }
+.points li.is-new, .tasks li.is-new { animation: line-in 520ms var(--ease-out) both; background: color-mix(in srgb, var(--brand) 12%, transparent); border-radius: 8px; }
+.rec-bar { justify-content: center; max-width: 360px; text-align: center; }
+.rec-flags { display: grid; gap: 2px; width: min(320px, 100%); margin-top: 6px; text-align: left; }
+.rec-flags .pref { min-height: 40px; padding: 6px 8px; }
+#rec-speakers { margin: 0; }

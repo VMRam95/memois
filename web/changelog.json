@@ -1,5 +1,99 @@
 [
   {
+    "version": "2.2.0",
+    "date": "2026-12-05",
+    "es": {
+      "title": "El directo, para todo el equipo",
+      "items": [
+        {
+          "title": "Quien graba ve lo mismo que el equipo",
+          "text": "La pantalla de grabación muestra la transcripción, los hablantes y el acta igual que la ve quien sigue la reunión en directo."
+        },
+        {
+          "title": "Pausa",
+          "text": "Puedes pausar y reanudar la grabación. Todos los que la siguen ven «En pausa» y la transcripción lo marca."
+        },
+        {
+          "title": "Quién está viendo",
+          "text": "El directo muestra cuántas personas lo siguen y avisa en la transcripción cuando alguien entra o sale."
+        },
+        {
+          "title": "Directo solo para ti",
+          "text": "Al grabar puedes desactivar «En directo para el equipo»: nadie más verá la reunión hasta que termine."
+        },
+        {
+          "title": "Nombres de los hablantes",
+          "text": "Cualquiera puede poner el nombre correcto a un hablante tocándolo. Decir «Yo soy …» ya no cambia ni borra el nombre de otros."
+        },
+        {
+          "title": "Tu nombre, no tu correo",
+          "text": "Notes muestra el nombre de la cuenta de TMF, como Matrix, en lugar del correo."
+        },
+        {
+          "title": "Un acta que no pierde puntos",
+          "text": "Cortex actualiza el acta en directo partiendo de la anterior: lo ya apuntado no desaparece y lo nuevo se resalta."
+        },
+        {
+          "title": "Peticiones a Cortex",
+          "text": "Lo que se le pida a Cortex por su nombre queda apuntado aparte. De momento Notes las apunta, todavía no las ejecuta, y puedes desactivarlo en cada grabación."
+        },
+        {
+          "title": "Gasto de la reunión",
+          "text": "El directo y los detalles muestran los minutos de ElevenLabs y las llamadas y tokens de Cortex, que salen de la cuota compartida de Codex."
+        },
+        {
+          "title": "Más avisos",
+          "text": "Indicador mientras Cortex actualiza el acta, aviso si quien graba deja de enviar y aviso antes de cerrar la pestaña con una grabación en marcha."
+        }
+      ]
+    },
+    "en": {
+      "title": "Live, for the whole team",
+      "items": [
+        {
+          "title": "The recorder sees what the team sees",
+          "text": "The recording screen shows the transcript, speakers and minutes just as the people following the meeting live see them."
+        },
+        {
+          "title": "Pause",
+          "text": "You can pause and resume the recording. Everyone following it sees “Paused”, and the transcript marks it."
+        },
+        {
+          "title": "Who is watching",
+          "text": "The live view shows how many people follow it and notes in the transcript when someone joins or leaves."
+        },
+        {
+          "title": "Live only for you",
+          "text": "When recording you can turn off “Live for the team”: nobody else sees the meeting until it ends."
+        },
+        {
+          "title": "Speaker names",
+          "text": "Anyone can tap a speaker to give it the right name. Saying “I am …” no longer changes or clears other people’s names."
+        },
+        {
+          "title": "Your name, not your email",
+          "text": "Notes shows the name on the TMF account, as Matrix does, instead of the email."
+        },
+        {
+          "title": "Minutes that keep their points",
+          "text": "Cortex updates the live minutes from the previous version: what was noted stays, and new items are highlighted."
+        },
+        {
+          "title": "Requests to Cortex",
+          "text": "Whatever is asked of Cortex by name is listed apart. For now Notes writes them down without carrying them out, and you can turn it off per recording."
+        },
+        {
+          "title": "What the meeting costs",
+          "text": "The live view and the details show ElevenLabs minutes and Cortex calls and tokens, which come from the shared Codex quota."
+        },
+        {
+          "title": "More signals",
+          "text": "A sign while Cortex updates the minutes, a warning when the recorder stops sending, and a prompt before closing the tab while recording."
+        }
+      ]
+    }
+  },
+  {
     "version": "2.1.2",
     "date": "2026-12-05",
     "es": {

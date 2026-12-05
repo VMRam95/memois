@@ -6,7 +6,7 @@ import { startLive } from './live.js';
 import { living } from './living.js';
 import { t, tn, tErr, lang, locale, setLang, translateStatic } from './i18n.js';
 
-const VERSION = '2.1.2';
+const VERSION = '2.2.0';
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');
@@ -37,7 +37,8 @@ const isMobile = () => isIOS() || /android|mobile/i.test(navigator.userAgent);
 // Device sound = what a tab or screen shares (getDisplayMedia). Offered wherever the browser has it: today, computers.
 const canRecordSystem = () => !!navigator.mediaDevices?.getDisplayMedia;
 const mine = (r) => r.local || r.owner === state.me;
-const personName = (email) => (email || '').split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+// The name on the person's TMF account (as Matrix shows it); the email only for someone who never signed in.
+const personName = (email) => state.people?.[email] || (email || '').split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const initials = (email) => personName(email).split(' ').map((w) => w[0]).join('').slice(0, 2) || '··';
 const canNotify = () => 'Notification' in window;
 
@@ -134,6 +135,8 @@ async function load({ remote = true } = {}) {
         state.me = me.email;
         state.notesEnabled = me.notesEnabled;
         if (me.prefs) state.prefs = me.prefs;
+        state.people = me.people ?? {};
+        state.prices = me.prices ?? {};
         paintAccount();
       }
       state.server = await api.list();
@@ -379,12 +382,14 @@ function notesBody(n, parts, canSeek, q) {
     const open = (q && body.includes('<mark>')) || (folds[key] ?? !wide());
     return `<details class="note-block note-fold" data-fold="${key}"${open ? ' open' : ''}><summary><h3>${icon && ic(icon)}${title}<span class="fold-count">${items.length}</span></h3><span class="fold-peek">${esc(peek(items[0]))}</span></summary>${body}</details>`;
   };
+  const fresh = (x) => (n.kind === 'live' && x.addedAt && x.addedAt === n.at ? ' class="is-new"' : '');
   return `${block(t('Summary'), `<p>${hl(n.summary, q) || `<span class="muted">${t('Nothing to summarise yet.')}</span>`}</p>`)}
     ${n.keyPoints.length ? fold('points', t('Key points'), n.keyPoints, (k) => k, `<ul class="points">${n.keyPoints.map((k) => `<li>${hl(k, q)}</li>`).join('')}</ul>`) : ''}
-    ${n.decisions.length ? fold('decisions', t('Decisions'), n.decisions, (d) => d.text, `<ul class="points points-decision">${n.decisions.map((d) => `<li>${hl(d.text, q)} ${listen(parts, d.quote, canSeek)}</li>`).join('')}</ul>`) : ''}
-    ${n.tasks.length ? fold('tasks', t('Tasks'), n.tasks, (k) => k.title, `<ul class="tasks">${n.tasks.map((k) => `<li><span class="task-box" aria-hidden="true"></span><div><p>${hl(k.title, q)}</p>
+    ${n.decisions.length ? fold('decisions', t('Decisions'), n.decisions, (d) => d.text, `<ul class="points points-decision">${n.decisions.map((d) => `<li${fresh(d)}>${hl(d.text, q)} ${listen(parts, d.quote, canSeek)}</li>`).join('')}</ul>`) : ''}
+    ${n.tasks.length ? fold('tasks', t('Tasks'), n.tasks, (k) => k.title, `<ul class="tasks">${n.tasks.map((k) => `<li${fresh(k)}><span class="task-box" aria-hidden="true"></span><div><p>${hl(k.title, q)}</p>
       <p class="task-meta">${k.owner ? `<span class="chip">${esc(k.owner)}</span>` : `<span class="chip chip-quiet">${t('No owner said')}</span>`}${k.due ? ` <span class="chip chip-warn">${t('Due {date}', { date: esc(new Date(k.due + 'T12:00').toLocaleDateString(locale, { dateStyle: 'medium' })) })}</span>` : ''} ${listen(parts, k.quote, canSeek)}</p></div></li>`).join('')}</ul>`, 'tasks')
-      : block(t('Tasks'), `<p class="muted">${t('No tasks were found.')}</p>`, 'tasks')}`;
+      : block(t('Tasks'), `<p class="muted">${t('No tasks were found.')}</p>`, 'tasks')}
+    ${n.commands?.length ? fold('commands', t('Requests to Cortex'), n.commands, (c) => c.text, `<p class="hint">${t('Notes writes them down; it does not carry them out yet.')}</p><ul class="points">${n.commands.map((c) => `<li${fresh(c)}>${hl(c.text, q)} ${listen(parts, c.quote, canSeek)}</li>`).join('')}</ul>`) : ''}`;
 }
 
 function notesHtml(f, parts, q) {
@@ -415,7 +420,7 @@ function transcriptHtml(f, parts, q) {
   }
   if (q && !shown.length) return `<p class="empty-small">${t('“{q}” is not in the transcript.', { q: esc(q) })}</p>`;
   return `${q ? `<p class="muted">${t('{n} of {total} lines mention “{q}”.', { n: shown.length, total: parts.length, q: esc(q) })}</p>` : ''}<ol class="utterances${live ? ' is-live' : ''}">${shown.map((u) => `<li data-start="${u.start ?? 0}">
-    <p class="spk ${speakerClass(u.speaker)}">${esc(spkName(f, u.speaker))} ${canSeek ? `<button class="ts" type="button" data-action="seek" data-ms="${u.start ?? 0}" aria-label="${t('Play from {time}', { time: fmtDur(u.start) })}">${fmtDur(u.start)}</button>` : `<time>${fmtDur(u.start)}</time>`}</p>
+    <p class="spk ${speakerClass(u.speaker)}">${u.speaker && !f.local ? renameBtn(f, u.speaker) : esc(spkName(f, u.speaker))} ${canSeek ? `<button class="ts" type="button" data-action="seek" data-ms="${u.start ?? 0}" aria-label="${t('Play from {time}', { time: fmtDur(u.start) })}">${fmtDur(u.start)}</button>` : `<time>${fmtDur(u.start)}</time>`}</p>
     <p>${hl(u.text, q)}</p></li>`).join('')}${q ? '' : partial}</ol>`;
 }
 
@@ -431,11 +436,12 @@ function detailsHtml(f) {
     ${row(t('Size'), f.bytes ? mb(f.bytes) : f.local ? t('On this device until it uploads') : '—')}
     ${row(t('Format'), esc(fmtMime(f.mimeType)))}
     ${row(t('Source'), f.source === 'mic+system' ? t('Microphone + device sound') : t('Microphone'))}
-    ${row(t('Speakers'), sp.length ? `${sp.length} <span class="muted">(${sp.map((s) => `<span class="${speakerClass(s)}">${esc(f.speakerNames?.[s] ? `${s} · ${f.speakerNames[s]}` : s)}</span>`).join(', ')})</span>` : '—')}
+    ${row(t('Speakers'), sp.length ? `${sp.length} <span class="muted">(${sp.map((s) => `<button class="spk-name ${speakerClass(s)}" type="button" data-action="rename-speaker" data-id="${esc(f.id)}" data-spk="${esc(s)}" title="${t('Change the name')}">${esc(f.speakerNames?.[s] ? `${s} · ${f.speakerNames[s]}` : s)}</button>`).join(', ')})</span>` : '—')}
     ${row(t('Language'), tr?.language ? esc(langName(tr.language)) : '—')}
     ${row(t('Words'), words ? words.toLocaleString(locale) : '—')}
     ${row(t('Transcription'), tr?.model ? esc(MODEL_NAMES[tr.model] ?? tr.model) : '—')}
     ${row(t('Notes|tab'), f.notes ? `Cortex · ${esc(f.notes.model)}` : '—')}
+    ${row(t('Spend'), usageHtml(f))}
     ${row(t('Uploaded'), f.uploadedAt ? fmtDate(f.uploadedAt) : '—')}
     ${row(t('Transcribed'), f.transcribedAt ? fmtDate(f.transcribedAt) : '—')}
     ${row(t('ID'), `<span class="mono">${esc(f.id)}</span>`)}
@@ -471,7 +477,7 @@ function detailHtml(r) {
   return `<article class="detail">
     ${title}
     <p class="meta">${own ? t('You') : esc(personName(f.owner))} · ${fmtDate(f.createdAt)} · ${fmtDur(f.durationMs)}${f.source === 'mic+system' ? ` · ${t('Mic + device sound')}` : ''} ${chip(f)}${f.recovered ? ` <span class="chip">${t('Recovered')}</span>` : ''}</p>
-    ${live ? `<p class="live-banner"><span class="live" aria-hidden="true"></span>${own ? t('You are recording this meeting.') : t('{person} is recording this meeting.', { person: esc(personName(f.owner)) })} ${t('The transcript and notes update by themselves.')} <a class="btn btn-primary btn-small" href="#/live/${f.id}">${t('Open live minutes')}</a></p>` : ''}
+    ${live ? `<p class="live-banner"><span class="live" aria-hidden="true"></span>${own ? t('You are recording this meeting.') : t('{person} is recording this meeting.', { person: esc(personName(f.owner)) })} ${t('The transcript and notes update by themselves.')} <a class="btn btn-primary btn-small" href="#/live/${f.id}">${t('Open live minutes')}</a></p><div class="acta-live">${liveBarHtml(f)}</div>` : ''}
     ${f.status === 'interrupted' ? `<p class="hint">${t('The live session stopped without saving the audio yet. It finishes when the recording device uploads it.')}</p>` : ''}
     ${['recording', 'live', 'interrupted'].includes(f.status) && !f.bytes ? '' : '<div id="player-slot"></div>'}
     <div class="actions">
@@ -629,6 +635,72 @@ function viewHelp() {
 
 // ---------- live minutes: the meeting as it happens, transcript and minutes side by side ----------
 
+// ---------- live: the recorder sees exactly what the people following it see (Víctor, 2026-12-04) ----------
+
+const eventText = (e) => {
+  const person = esc(personName(e.who));
+  return e.kind === 'join' ? t('{person} joined the meeting', { person }) : e.kind === 'leave' ? t('{person} left the meeting', { person })
+    : e.kind === 'pause' ? t('{person} paused the recording', { person }) : t('{person} resumed the recording', { person });
+};
+// Anyone can put the right name on a speaker; the server keeps it for the final transcript too.
+const renameBtn = (f, s) => `<button class="spk-name" type="button" data-action="rename-speaker" data-id="${esc(f.id)}" data-spk="${esc(s)}" title="${t('Change the name')}">${esc(spkName(f, s))}</button>`;
+
+function speakersHtml(f, parts) {
+  const words = new Map();
+  for (const p of parts) if (p.speaker) words.set(p.speaker, (words.get(p.speaker) ?? 0) + p.text.split(/\s+/).filter(Boolean).length);
+  const total = [...words.values()].reduce((a, b) => a + b, 0) || 1;
+  return [...words].sort((a, b) => b[1] - a[1]).map(([s, n]) => {
+    const pct = Math.round((n / total) * 100);
+    return `<li class="${speakerClass(s)}"><span class="acta-avatar" aria-hidden="true">${esc((f.speakerNames?.[s] ?? s).slice(0, 1).toUpperCase())}</span><span class="acta-who">${renameBtn(f, s)}</span><progress class="acta-bar" max="100" value="${pct}" aria-hidden="true"></progress><span class="mono">${pct}%</span></li>`;
+  }).join('');
+}
+
+// Lines as they are said, with who joined, left, paused or resumed in between.
+function streamHtml(f, parts, seen) {
+  const live = f.status === 'live';
+  const events = [...(f.live?.events ?? [])].sort((a, b) => a.at - b.at);
+  let k = 0;
+  const due = (ms) => { let out = ''; while (k < events.length && events[k].at - f.createdAt <= ms) out += `<li class="acta-event">${eventText(events[k++])}</li>`; return out; };
+  const lines = parts.map((u, i) => `${due(u.start ?? 0)}<li${i >= seen ? ' class="is-new"' : ''}><p class="spk ${speakerClass(u.speaker)}">${u.speaker ? renameBtn(f, u.speaker) : esc(spkName(f, u.speaker))} <time>${fmtDur(u.start)}</time></p><p>${esc(u.text)}</p></li>`).join('');
+  const rest = due(Infinity);
+  const partial = live && f.live?.partial ? `<li class="is-partial"><p class="spk">${t('Now')} <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></p><p>${esc(f.live.partial)}</p></li>` : '';
+  return lines || rest || partial ? `<ol class="utterances acta-lines">${lines}${rest}${partial}</ol>`
+    : live ? `<p class="muted acta-wait"><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span> ${t('Waiting for the first words…')}</p>` : `<p class="muted">${t('Nothing was said yet.')}</p>`;
+}
+
+function minutesHtml(f, parts) {
+  const live = f.status === 'live';
+  const n = f.notes;
+  const busy = f.notesBusy ? `<p class="notes-busy" role="status"><span class="spinner" aria-hidden="true"></span> ${t('Cortex is updating the minutes…')}</p>` : '';
+  return busy + (n
+    ? `<p class="notes-meta">${n.kind === 'live' ? `<span class="chip chip-live"><i class="live" aria-hidden="true"></i>${t('Live')}</span> ${t('updated {time} · refreshed every minute', { time: fmtTime(n.at) })}` : `<span class="chip chip-ok">${t('Final')}</span> ${esc(n.model)} · ${fmtTime(n.at)}`}</p>${notesBody(n, parts, false, '')}`
+    : !state.notesEnabled ? `<p class="muted">${t('AI notes are not set up on the server.')}</p>`
+    : f.notesStatus === 'failed' ? `<p class="error" role="alert">${t('Cortex could not write the minutes: {why}', { why: esc(tErr(f.notesError) ?? t('unknown error')) })}</p>`
+    : `<p class="muted">${live ? t('Cortex writes the first minutes after about a minute of conversation: summary, key points, decisions and tasks.') : t('Cortex is writing the minutes…')}</p>${skeleton}`);
+}
+
+// Paused, who is watching (or that only the recorder sees it), and a warning when the recorder stops sending.
+function liveBarHtml(f) {
+  if (f.status !== 'live') return '';
+  const v = f.viewers ?? [];
+  return `${f.paused ? `<span class="chip chip-warn">${t('Paused')}</span>` : ''}${f.share === false ? `<span class="chip chip-quiet">${t('Only you can see it')}</span>`
+    : `<span class="chip" title="${esc(v.map(personName).join(', '))}">${v.length ? tn(v.length, '{n} watching', '{n} watching') : t('Nobody else is watching')}</span>`}<span class="chip chip-warn" data-signal="${Number(f.liveAt) || 0}" hidden></span>`;
+}
+
+// What the meeting costs: ElevenLabs bills by audio minutes; Cortex runs on the shared Codex quota (tokens).
+function usageHtml(f) {
+  const u = f.usage ?? {};
+  const calls = (u.live?.calls ?? 0) + (u.final?.calls ?? 0);
+  const tokens = ['live', 'final'].reduce((a, k) => a + (u[k]?.input ?? 0) + (u[k]?.output ?? 0), 0);
+  const liveMs = f.status === 'live' || f.live?.segments?.length ? f.durationMs || 0 : 0;
+  const finalMs = f.transcript ? f.transcript.durationMs || f.durationMs || 0 : 0;
+  if (!calls && !liveMs && !finalMs) return '';
+  const min = (ms) => (ms / 60000).toLocaleString(locale, { maximumFractionDigits: 1 });
+  const p = state.prices ?? {};
+  const usd = ((p.live ?? 0) * liveMs + (p.final ?? 0) * finalMs) / 3.6e6;
+  return `<p class="usage"><strong>${f.status === 'live' ? t('Spend so far') : t('Spend')}</strong> ElevenLabs ${t('{min} min live', { min: min(liveMs) })}${finalMs ? ` + ${t('{min} min final', { min: min(finalMs) })}` : ''}${usd ? ` ≈ ${usd.toLocaleString(locale, { style: 'currency', currency: 'USD' })}` : ''} · Cortex ${tn(calls, '{n} call', '{n} calls')}${tokens ? `, ${t('{k} k tokens', { k: (Math.round(tokens / 100) / 10).toLocaleString(locale) })}` : ''} <span class="muted">${t('(from the shared Codex quota)')}</span></p>`;
+}
+
 function viewActa(id) {
   const r = state.recordings.find((x) => x.id === id);
   if (!r) return `<div class="placeholder"><p>${t('This meeting no longer exists.')}</p><a class="btn btn-ghost btn-small" href="#/">${t('Back to recordings')}</a></div>`;
@@ -639,6 +711,7 @@ function viewActa(id) {
       <div class="acta-kicker"><span id="acta-state"></span><span class="acta-clock mono" id="acta-clock" data-from="${Number(r.createdAt) || Date.now()}"></span></div>
       <h1 class="acta-title" id="acta-title"></h1>
       <p class="meta" id="acta-meta"></p>
+      <div class="acta-live" id="acta-bar"></div>
       <ul class="acta-speakers" id="acta-speakers" aria-label="${t('Who is talking')}"></ul>
     </header>
     <div id="acta-ended"></div>
@@ -677,14 +750,8 @@ function paintActa() {
   clock.dataset.live = live ? '1' : '';
   clock.textContent = fmtDur(live ? Date.now() - Number(clock.dataset.from) : f.durationMs);
   setHtml($('#acta-meta'), `${mine(f) ? t('You') : esc(personName(f.owner))} · ${t('started {time}', { time: fmtTime(f.createdAt) })}${f.source === 'mic+system' ? ` · ${t('Mic + device sound')}` : ''} · <a href="#/r/${f.id}">${t('Open the recording')}</a>`);
-  // Who is talking and how much, by words said.
-  const words = new Map();
-  for (const p of parts) if (p.speaker) words.set(p.speaker, (words.get(p.speaker) ?? 0) + p.text.split(/\s+/).filter(Boolean).length);
-  const total = [...words.values()].reduce((a, b) => a + b, 0) || 1;
-  setHtml($('#acta-speakers'), [...words].sort((a, b) => b[1] - a[1]).map(([s, n]) => {
-    const pct = Math.round((n / total) * 100);
-    return `<li class="${speakerClass(s)}"><span class="acta-avatar" aria-hidden="true">${esc((f.speakerNames?.[s] ?? s).slice(0, 1).toUpperCase())}</span><span class="acta-who">${esc(spkName(f, s))}</span><progress class="acta-bar" max="100" value="${pct}" aria-hidden="true"></progress><span class="mono">${pct}%</span></li>`;
-  }).join(''));
+  setHtml($('#acta-bar'), liveBarHtml(f) + usageHtml(f));
+  setHtml($('#acta-speakers'), speakersHtml(f, parts));
   setHtml($('#acta-ended'), live ? '' : `<p class="acta-ended"><span>${f.status === 'done' ? t('The meeting ended. The final transcript and notes are ready.') : f.status === 'interrupted' ? t('The live session stopped. The minutes finish when the recording device uploads the audio.') : t('The meeting ended. ElevenLabs and Cortex are writing the final transcript and notes.')}</span><a class="btn btn-primary btn-small" href="#/r/${f.id}">${t('Open the recording')}</a></p>`);
 
   // Transcript: sticks to the newest words unless the reader scrolled up.
@@ -692,10 +759,7 @@ function paintActa() {
   const first = stream.dataset.h === undefined;
   const near = first || stream.scrollHeight - stream.scrollTop - stream.clientHeight < 80;
   const seen = paintActa.seen?.id === id ? paintActa.seen.n : parts.length;
-  const partial = live && f.live?.partial ? `<li class="is-partial"><p class="spk">${t('Now')} <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></p><p>${esc(f.live.partial)}</p></li>` : '';
-  setHtml(stream, parts.length || partial ? `<ol class="utterances acta-lines">${parts.map((u, i) => `<li${i >= seen ? ' class="is-new"' : ''}>
-      <p class="spk ${speakerClass(u.speaker)}">${esc(spkName(f, u.speaker))} <time>${fmtDur(u.start)}</time></p><p>${esc(u.text)}</p></li>`).join('')}${partial}</ol>`
-    : live ? `<p class="muted acta-wait"><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span> ${t('Waiting for the first words…')}</p>` : `<p class="muted">${t('Nothing was said yet.')}</p>`);
+  setHtml(stream, streamHtml(f, parts, seen));
   paintActa.seen = { id, n: parts.length };
   $('#acta-lines').textContent = parts.length ? tn(parts.length, '{n} line', '{n} lines') : '';
   if (near) stream.scrollTop = stream.scrollHeight;
@@ -703,11 +767,7 @@ function paintActa() {
 
   // Minutes: Cortex's live notes while it happens, the final ones afterwards.
   const n = f.notes;
-  setHtml($('#acta-minutes'), n
-    ? `<p class="notes-meta">${n.kind === 'live' ? `<span class="chip chip-live"><i class="live" aria-hidden="true"></i>${t('Live')}</span> ${t('updated {time} · refreshed every minute', { time: fmtTime(n.at) })}` : `<span class="chip chip-ok">${t('Final')}</span> ${esc(n.model)} · ${fmtTime(n.at)}`}</p>${notesBody(n, parts, false, '')}`
-    : !state.notesEnabled ? `<p class="muted">${t('AI notes are not set up on the server.')}</p>`
-    : f.notesStatus === 'failed' ? `<p class="error" role="alert">${t('Cortex could not write the minutes: {why}', { why: esc(tErr(f.notesError) ?? t('unknown error')) })}</p>`
-    : `<p class="muted">${live ? t('Cortex writes the first minutes after about a minute of conversation: summary, key points, decisions and tasks.') : t('Cortex is writing the minutes…')}</p>${skeleton}`);
+  setHtml($('#acta-minutes'), minutesHtml(f, parts));
   // On a phone only one pane shows: a dot on Minutes says they changed.
   const at = n?.at ?? 0;
   if (state.actaPane === 'minutes' || matchMedia('(min-width: 900px)').matches) state.actaSeen[id] = at;
@@ -717,6 +777,11 @@ function paintActa() {
 setInterval(() => {
   const c = $('#acta-clock');
   if (c?.dataset.live) c.textContent = fmtDur(Date.now() - Number(c.dataset.from));
+  document.querySelectorAll('[data-signal]').forEach((el) => {
+    const s = Math.round((Date.now() - Number(el.dataset.signal)) / 1000);
+    el.hidden = !Number(el.dataset.signal) || s < 25;
+    if (!el.hidden) el.textContent = t('No signal for {s} s', { s });
+  });
 }, 1000);
 
 // ---------- rendering ----------
@@ -1069,9 +1134,12 @@ async function startRecording(withSystem) {
   await db.put(r);
   rec = {
     mr, stream, mic, display, ctx, an, r, seq: 0, startedAt: performance.now(), pending: Promise.resolve(), lastSound: performance.now(), level: 0,
+    paused: false, pausedMs: 0, pausedAt: 0, share: store.get('share', true), commands: store.get('commands', true),
     live: { segments: new Map(), dirty: new Set(), partial: '', sentPartial: '', state: 'connecting' },
   };
   const cur = rec;
+  // Time recorded so far, pauses left out: it matches the audio file and the live transcript.
+  cur.clock = () => performance.now() - cur.startedAt - cur.pausedMs - (cur.pausedAt ? performance.now() - cur.pausedAt : 0);
   mr.ondataavailable = (ev) => {
     if (!ev.data.size) return;
     const seq = cur.seq++;
@@ -1081,11 +1149,11 @@ async function startRecording(withSystem) {
   display?.getAudioTracks()[0]?.addEventListener('ended', () => stopRecording(t('Screen sharing stopped, so the recording stopped too. What was recorded is saved.')));
   mr.start(1000);
   openRecorder();
-  startLive(ctx, bus, cur.startedAt, {
+  startLive(ctx, bus, cur.clock, {
     partial: (t) => { cur.live.partial = t; paintLive(); },
     segment: (s) => { cur.live.segments.set(s.i, s); cur.live.dirty.add(s.i); paintLive(); },
     state: (s, why) => { cur.live.state = s; paintLiveState(why); },
-  }).then((stop) => { if (rec === cur) cur.stopLive = stop; else stop(); }, (err) => { cur.live.state = 'off'; paintLiveState(err.message); });
+  }).then((stop) => { if (rec === cur) { cur.stopLive = stop; stop.pause(cur.paused); } else stop(); }, (err) => { cur.live.state = 'off'; paintLiveState(err.message); });
   cur.sync = setInterval(() => syncLive(cur), 2000);
 }
 
@@ -1093,16 +1161,20 @@ async function startRecording(withSystem) {
 async function syncLive(cur, final = false) {
   const L = cur.live;
   if (!navigator.onLine || L.gone || L.syncing) return;
-  if (!L.dirty.size && L.partial === L.sentPartial && !final && cur.r.liveSent) return;
+  // Also every 15 s with nothing new, so followers know the recorder is still there (a pause, a silence).
+  if (!L.dirty.size && L.partial === L.sentPartial && !final && cur.r.liveSent && !L.flags && Date.now() - (L.sentAt ?? 0) < 15000) return;
   L.syncing = true;
   const sent = [...L.dirty];
+  L.flags = false;
   try {
-    cur.r.durationMs = Math.round(performance.now() - cur.startedAt);
-    await api.live(cur.r, { segments: sent.map((i) => L.segments.get(i)), partial: final ? '' : L.partial, durationMs: cur.r.durationMs });
+    cur.r.durationMs = Math.round(cur.clock());
+    await api.live(cur.r, { segments: sent.map((i) => L.segments.get(i)), partial: final ? '' : L.partial, durationMs: cur.r.durationMs, paused: cur.paused, share: cur.share, commands: cur.commands });
     sent.forEach((i) => L.dirty.delete(i));
     L.sentPartial = L.partial;
+    L.sentAt = Date.now();
     if (!cur.r.liveSent) { cur.r.liveSent = true; watchOwnNotes(cur); }
   } catch (err) {
+    L.flags = true;
     if (err.status === 409 || err.status === 403) L.gone = true;
   } finally {
     L.syncing = false;
@@ -1112,30 +1184,52 @@ async function syncLive(cur, final = false) {
 function watchOwnNotes(cur) {
   cur.es = new EventSource(`api/recordings/${cur.r.id}/events`);
   cur.es.addEventListener('recording', (e) => {
-    const r = JSON.parse(e.data);
     if (rec !== cur) return;
-    cur.names = r.speakerNames ?? {};
+    cur.view = JSON.parse(e.data);
     paintLive();
-    if (r.notes) $('#live-notes').innerHTML = `<p class="notes-meta">${t('Updated {time}', { time: new Date(r.notes.at).toLocaleTimeString(locale, { timeStyle: 'short' }) })}</p>${notesBody(r.notes, [], false, '')}`;
   });
 }
 
+// The recorder's own lines (they show before they reach the server) with the server's names, notes and viewers.
 function paintLive() {
-  if (!rec) return;
+  const cur = rec;
+  if (!cur) return;
+  const segments = [...cur.live.segments.values()].sort((a, b) => a.i - b.i);
+  const v = cur.view ?? {};
+  const f = {
+    ...cur.r, ...v, id: cur.r.id, owner: state.me, createdAt: cur.r.createdAt, status: 'live', paused: cur.paused, share: cur.share, commands: cur.commands,
+    durationMs: cur.clock(), live: { segments, partial: cur.live.partial, events: v.live?.events ?? [] },
+  };
+  const parts = segments.flatMap((s) => s.parts);
   const box = $('#live-text');
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  const parts = [...rec.live.segments.values()].sort((a, b) => a.i - b.i).flatMap((s) => s.parts);
-  box.innerHTML = parts.length || rec.live.partial
-    ? parts.map((p) => `<p><span class="spk ${speakerClass(p.speaker)}">${esc(rec.names?.[p.speaker] ?? p.speaker ?? '·')}</span> ${esc(p.text)}</p>`).join('') + (rec.live.partial ? `<p class="is-partial">${esc(rec.live.partial)}</p>` : '')
-    : `<p class="muted">${t('Start talking: the words appear here as they are said.')}</p>`;
+  const why = cur.live.why;
+  const off = cur.live.state !== 'off' ? '' : `<p class="hint">${why ? t('The live preview is not available ({why}). The recording continues and the full transcript arrives after you stop.', { why: esc(tErr(why)) }) : t('The live preview is not available. The recording continues and the full transcript arrives after you stop.')}</p>`;
+  setHtml(box, streamHtml(f, parts, paintLive.seen ?? 0) + off);
+  paintLive.seen = parts.length;
   if (near) box.scrollTop = box.scrollHeight;
+  setHtml($('#rec-speakers'), speakersHtml(f, parts));
+  setHtml($('#rec-bar'), liveBarHtml(f) + usageHtml(f));
+  setHtml($('#live-notes'), minutesHtml(f, parts));
 }
 function paintLiveState(why) {
-  const s = rec?.live.state;
+  if (!rec) return;
+  const s = rec.live.state;
+  rec.live.why = why;
   const el = $('#live-state');
   el.className = `chip ${s === 'on' ? 'chip-live' : s === 'off' ? 'chip-warn' : 'chip-busy'}`;
   el.innerHTML = s === 'on' ? `<i class="live" aria-hidden="true"></i>${t('Live')}` : s === 'off' ? t('Off') : t('Connecting…');
-  if (s === 'off') $('#live-text').insertAdjacentHTML('beforeend', `<p class="hint">${why ? t('The live preview is not available ({why}). The recording continues and the full transcript arrives after you stop.', { why: esc(tErr(why)) }) : t('The live preview is not available. The recording continues and the full transcript arrives after you stop.')}</p>`);
+  paintLive();
+}
+
+function paintRecControls() {
+  const cur = rec;
+  if (!cur) return;
+  $('#rec-pause').textContent = cur.paused ? t('Resume') : t('Pause');
+  $('#rec-pause').setAttribute('aria-pressed', String(cur.paused));
+  $('#rec-title').lastChild.textContent = cur.paused ? t('Paused') : cur.display ? t('Recording mic + device sound') : t('Recording');
+  document.querySelectorAll('[data-rec-flag]').forEach((el) => { el.checked = !!cur[el.dataset.recFlag]; });
+  if (cur.clock) paintRecTime(cur);
 }
 
 function openRecorder() {
@@ -1144,9 +1238,8 @@ function openRecorder() {
   $('#record-fab').hidden = true;
   $('#rec-hint').classList.remove('is-warn');
   $('#rec-hint').textContent = recHint();
-  $('#rec-title').lastChild.textContent = rec.display ? t('Recording mic + device sound') : t('Recording');
-  $('#live-text').innerHTML = `<p class="muted">${t('Start talking: the words appear here as they are said.')}</p>`;
-  $('#live-notes').innerHTML = `<p class="muted">${state.notesEnabled ? t('The summary, key points and tasks appear after the first minute of conversation.') : t('AI notes are not set up on the server.')}</p>`;
+  paintLive.seen = 0;
+  paintRecControls();
   paintLiveState();
   $('#recorder .btn-stop').focus();
   keepAwake();
@@ -1164,13 +1257,15 @@ function openRecorder() {
   };
   tick();
   cur.orbStop = orb($('#rec-orb'), { level: () => cur.level, dots: 620 });
-  cur.timer = setInterval(() => {
-    $('#rec-time').textContent = fmtDur(performance.now() - cur.startedAt);
-    const silent = performance.now() - cur.lastSound > 10000;
-    const hint = $('#rec-hint');
-    hint.classList.toggle('is-warn', silent);
-    hint.textContent = silent ? t('No sound for 10 seconds. Check that the microphone is not covered or muted.') : recHint();
-  }, 500);
+  cur.timer = setInterval(() => paintRecTime(cur), 500);
+}
+
+function paintRecTime(cur) {
+  $('#rec-time').textContent = fmtDur(cur.clock());
+  const silent = !cur.paused && performance.now() - cur.lastSound > 10000;
+  const hint = $('#rec-hint');
+  hint.classList.toggle('is-warn', silent || cur.paused);
+  hint.textContent = cur.paused ? t('Paused: nothing is recorded until you resume.') : silent ? t('No sound for 10 seconds. Check that the microphone is not covered or muted.') : recHint();
 }
 
 const recHint = () => rec?.display ? t('Recording your microphone and the shared tab or screen. Keep sharing until you stop.')
@@ -1198,6 +1293,7 @@ async function endSession() {
   $('#recorder').hidden = true;
   $('.shell').inert = false;
   $('#rec-time').textContent = '0:00';
+  ['#live-text', '#live-notes', '#rec-speakers', '#rec-bar'].forEach((s) => setHtml($(s), ''));
   return cur;
 }
 
@@ -1207,7 +1303,7 @@ async function stopRecording(reason) {
   const cur = await endSession();
   await syncLive(cur, true); // last lines, so teammates see the whole live transcript
   const r = cur.r;
-  r.durationMs = Math.round(performance.now() - cur.startedAt);
+  r.durationMs = Math.round(cur.clock());
   delete r.liveSent;
   const saved = await seal(r);
   await load({ remote: false });
@@ -1410,6 +1506,33 @@ const actions = {
   'record-mic': () => startRecording(false),
   'source-cancel': () => { closeSource(); $('#record-fab').focus(); },
   stop: () => stopRecording(),
+  // A pause stops the file and the live transcript; everyone following sees «Paused».
+  'rec-pause'() {
+    const cur = rec;
+    if (!cur || cur.stopping) return;
+    cur.paused = !cur.paused;
+    if (cur.paused) { cur.mr.pause(); cur.pausedAt = performance.now(); }
+    else { cur.mr.resume(); cur.pausedMs += performance.now() - cur.pausedAt; cur.pausedAt = 0; cur.lastSound = performance.now(); }
+    cur.stopLive?.pause(cur.paused);
+    cur.live.flags = true;
+    paintRecControls();
+    paintLive();
+    syncLive(cur);
+  },
+  async 'rename-speaker'(el) {
+    const { id, spk } = el.dataset;
+    const known = (rec?.r.id === id ? rec.view : state.full[id])?.speakerNames?.[spk] ?? '';
+    const asked = ask({ title: t('Who is speaker {s}?', { s: spk }), html: `<div class="row row-input"><label class="sr-only" for="spk-name">${t('Name')}</label><input id="spk-name" type="text" maxlength="60" autocomplete="off" value="${esc(known)}"></div><p class="hint">${t('Everyone sees this name, now and in the final transcript.')}</p>`, ok: t('Save') });
+    const input = $('#spk-name');
+    input.select();
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#modal').close('ok'); } });
+    if (!(await asked)) return;
+    try {
+      const r = await api.renameSpeaker(id, spk, input.value.trim());
+      if (rec?.r.id === id) { rec.view = r; paintLive(); }
+      merge(r);
+    } catch (err) { toast(err.api ? err.message : t('Could not save. Check your connection.')); }
+  },
   discard: discardRecording,
   transcribe: async (el) => {
     if (!navigator.onLine) return toast(t('You are offline. Transcribe when you are back online.'));
@@ -1544,6 +1667,7 @@ document.addEventListener('change', (e) => {
   if (el.dataset.filter) { state.f = { ...state.f, [el.dataset.filter]: el.value }; store.set('filters', state.f); state.pg = 1; renderList(); }
   if (el.id === 'name') api.rename(el.dataset.id, el.value.trim() || t('Untitled meeting')).then(merge, (err) => toast(err.api ? err.message : t('Could not rename. Check your connection.')));
   if (el.id === 'lang' && el.value !== lang) { setLang(el.value); location.reload(); }
+  if (el.dataset.recFlag && rec) { rec[el.dataset.recFlag] = el.checked; store.set(el.dataset.recFlag, el.checked); rec.live.flags = true; paintLive(); syncLive(rec); }
 });
 
 document.addEventListener('focusout', () => {
@@ -1568,6 +1692,8 @@ $('#news').addEventListener('close', () => { if (parseRoute().page === 'news') h
 
 addEventListener('resize', () => { if (!$('#tour').hidden) showStep(tourIndex); });
 addEventListener('hashchange', onNav);
+// Closing or reloading the tab ends the recording (what was recorded stays on the device): ask first.
+addEventListener('beforeunload', (e) => { if (rec) e.preventDefault(); });
 
 // Pull down from the top to refresh, as native apps do: the installed iPhone app has no reload button.
 (() => {

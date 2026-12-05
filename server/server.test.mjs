@@ -14,7 +14,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const supabase = await listen((req, res) => {
   const email = USERS[(req.headers.authorization ?? '').replace('Bearer ', '')];
   res.writeHead(email && req.headers.apikey === 'anon' ? 200 : 401, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(email ? { email } : { msg: 'bad_jwt' }));
+  const user_metadata = email === USERS['tok-ana'] ? { full_name: 'Ana García' } : {};
+  res.end(JSON.stringify(email ? { email, user_metadata } : { msg: 'bad_jwt' }));
 });
 
 // ElevenLabs stub: single-use live tokens, and batch Scribe that rejects scribe_v3 (to check the fallback).
@@ -34,7 +35,7 @@ const xi = await listen(async (req, res) => {
 });
 
 // Cortex runner stub: answers every turn with fenced JSON notes, like a chatty model would.
-const cortex = { turns: [] };
+const cortex = { turns: [], reply: null };
 const cx = await listen(async (req, res) => {
   let s = '';
   for await (const c of req) s += c;
@@ -42,8 +43,9 @@ const cx = await listen(async (req, res) => {
   res.writeHead(200, { 'content-type': 'application/json' });
   if (req.method === 'POST') { cortex.turns.push(JSON.parse(s)); return res.end(JSON.stringify({ turnId: 't' + cortex.turns.length, status: 'queued' })); }
   const n = cortex.turns.length;
-  const notes = { title: 'Notes launch', summary: `Summary ${n}`, keyPoints: ['Launch Notes'], decisions: [{ text: 'Deploy on Friday', quote: 'lo despliego el viernes.' }], tasks: [{ title: 'Deploy Notes', owner: 'Bob', due: 'Friday', quote: 'Lo despliego el viernes.' }], extra: 'ignored' };
-  res.end(JSON.stringify({ status: 'done', doneAt: Date.now(), content: 'Here you go:\n```json\n' + JSON.stringify(notes) + '\n```' }));
+  const notes = cortex.reply ?? { title: 'Notes launch', summary: `Summary ${n}`, keyPoints: ['Launch Notes'], decisions: [{ text: 'Deploy on Friday', quote: 'lo despliego el viernes.' }], tasks: [{ title: 'Deploy Notes', owner: 'Bob', due: 'Friday', quote: 'Lo despliego el viernes.' }], extra: 'ignored' };
+  const tokenUsage = { last: { inputTokens: 100, outputTokens: 20, cachedInputTokens: 50, totalTokens: 120 }, total: { totalTokens: 120 } };
+  res.end(JSON.stringify({ status: 'done', doneAt: Date.now(), tokenUsage, content: 'Here you go:\n```json\n' + JSON.stringify(notes) + '\n```' }));
 });
 
 const data = await mkdtemp(join(tmpdir(), 'notes-'));
@@ -99,7 +101,9 @@ async function sse(path, token, match) {
 test('identity: TMF cookie required', async () => {
   assert.equal((await call('/me')).status, 401);
   assert.equal((await call('/me', 'tok-evil')).status, 401);
-  assert.deepEqual(await json('/me', 'tok-ana'), { email: 'ana@themindfactory.es', agent: false, notesEnabled: true, prefs: { live: true, transcript: true, release: true } });
+  const me = await json('/me', 'tok-ana');
+  assert.deepEqual({ ...me, people: undefined }, { email: 'ana@themindfactory.es', name: 'Ana García', agent: false, notesEnabled: true, prefs: { live: true, transcript: true, release: true }, people: undefined, prices: { live: null, final: null } });
+  assert.equal(me.people['ana@themindfactory.es'], 'Ana García', 'names come from the TMF account, as in Matrix');
   const out = await call('/logout', null, { redirect: 'manual' });
   assert.equal(out.status, 302);
   assert.match(out.headers.get('set-cookie'), /tmfint_access_token=; Domain=\.internal\.themindfactory\.es; Path=\/; Max-Age=0/);
@@ -115,7 +119,7 @@ test('live meeting: segments, team stream, live notes, then upload, transcript a
   const n = await bell.wait();
   assert.equal(n.url, '#/live/' + ID, 'the notice opens the live minutes');
   assert.equal(n.except, 'ana@themindfactory.es', 'the person recording is not told about it');
-  assert.equal(n.person, 'Ana', 'each app words the notice in its own language');
+  assert.equal(n.person, 'Ana García', 'each app words the notice in its own language, with the account name');
 
   assert.equal((await post(`/recordings/${ID}/live`, 'tok-bob', { segments: [] })).status, 403, 'only the recorder sends live lines');
   const live = await json('/live', 'tok-bob');
@@ -136,11 +140,37 @@ test('live meeting: segments, team stream, live notes, then upload, transcript a
   const r1 = await until(async () => { const r = await json(`/recordings/${ID}`, 'tok-bob'); return r.notes && r; }, 'live notes');
   assert.equal(r1.notes.kind, 'live');
   assert.equal(r1.name, 'Notes launch');
-  assert.deepEqual(r1.notes.tasks, [{ title: 'Deploy Notes', owner: 'Bob', due: null, quote: 'Lo despliego el viernes.' }], 'unknown fields dropped, non-ISO dates nulled');
+  assert.deepEqual(r1.notes.tasks, [{ title: 'Deploy Notes', owner: 'Bob', due: null, quote: 'Lo despliego el viernes.', addedAt: r1.notes.at }], 'unknown fields dropped, non-ISO dates nulled');
   assert.equal(cortex.turns[0].options.model, 'gpt-6.1-terra');
   assert.equal(cortex.turns[0].options.access, 'read');
   assert.match(cortex.turns[0].attachments[0].text, /\[0:00\] Ana: Hola, yo soy Ana\.\n\[0:01\] Speaker B: Lo despliego el viernes\./);
   assert.match(cortex.turns[0].input, /still in progress/);
+  assert.match(cortex.turns[0].input, /Cortex.*never a person/, 'Cortex is never a task owner');
+  assert.ok(r1.live.events.some((e) => e.kind === 'join' && e.who === 'bob@themindfactory.es'), 'Bob joining shows in the live transcript');
+  assert.deepEqual(r1.viewers, ['bob@themindfactory.es'], 'Bob is following it (a closed tab leaves after 15 s)');
+
+  // The next live notes get the previous ones and only the new lines; nothing the meeting had is lost.
+  cortex.reply = { title: 'x', summary: 'Second summary', keyPoints: [], decisions: [], tasks: [{ title: 'Create a Jira ticket', owner: 'Cortes', quote: 'crea un ticket' }], commands: [{ text: 'Create a Jira ticket', quote: 'Cortex, crea un ticket' }] };
+  const turns = cortex.turns.length;
+  await post(`/recordings/${ID}/live`, 'tok-ana', { ...meta, segments: [{ i: 3, parts: [{ speaker: 'A', text: 'Cortex, crea un ticket.', start: 3000 }] }], paused: true });
+  const r2 = await until(async () => { const r = await json(`/recordings/${ID}`, 'tok-bob'); return r.notes?.summary === 'Second summary' && r; }, 'merged live notes');
+  const turn = cortex.turns[turns];
+  assert.equal(turn.attachments[1].name, 'previous-notes.json');
+  assert.doesNotMatch(turn.attachments[0].text, /yo soy Ana/, 'only the recent lines go again');
+  assert.match(turn.input, /COMPLETE updated notes/);
+  assert.deepEqual(r2.notes.decisions.map((d) => d.text), ['Deploy on Friday'], 'a decision the model left out comes back');
+  assert.deepEqual(r2.notes.tasks.map((t) => [t.title, t.owner]), [['Create a Jira ticket', null], ['Deploy Notes', 'Bob']]);
+  assert.equal(r2.notes.tasks[0].addedAt, r2.notes.at, 'new items are marked');
+  assert.equal(r2.notes.commands[0].text, 'Create a Jira ticket');
+  assert.deepEqual(r2.notes.keyPoints, ['Launch Notes']);
+  assert.equal(r2.paused, true);
+  assert.ok(r2.live.events.some((e) => e.kind === 'pause'), 'the pause is visible to everyone');
+  assert.ok(r2.usage.live.calls >= 2 && r2.usage.live.input >= 200 && r2.usage.live.cached >= 100, 'token use is added up');
+  cortex.reply = null;
+  await post(`/recordings/${ID}/live`, 'tok-ana', { ...meta, segments: [], paused: false });
+
+  // Anyone can fix a name by hand.
+  assert.deepEqual((await json(`/recordings/${ID}/speakers`, 'tok-bob', { method: 'PATCH', body: '{"speaker":"C","name":"Carla"}' })).speakerNames, { A: 'Ana', C: 'Carla' });
 
   // Stop: the upload ends the live session and is transcribed straight away, with speakers.
   const up = await call(`/recordings/${ID}/audio`, 'tok-ana', { method: 'PUT', headers: { 'x-memois-meta': encodeURIComponent(JSON.stringify({ ...meta, durationMs: 5000 })) }, body: new Uint8Array(2048) });
@@ -156,6 +186,8 @@ test('live meeting: segments, team stream, live notes, then upload, transcript a
   assert.ok(done.uploadedAt && done.transcribedAt);
   assert.equal(done.notes.kind, 'final');
   assert.equal(done.notes.model, 'gpt-6.1-sol');
+  assert.equal(done.usage.final.calls, 1);
+  assert.equal(done.paused, false);
   assert.equal(cortex.turns.at(-1).options.effort, 'medium');
   assert.equal((await json('/live', 'tok-bob')).length, 0, 'no longer live');
 
@@ -166,11 +198,26 @@ test('live meeting: segments, team stream, live notes, then upload, transcript a
   const mine = await json('/notifications', 'tok-ana');
   assert.ok(mine.items.some((x) => x.kind === 'transcript' && x.to === 'ana@themindfactory.es'));
   assert.ok(!mine.items.some((x) => x.kind === 'live'), 'Ana does not get her own live notice');
-  assert.ok(!(await json('/notifications', 'tok-bob')).items.some((x) => x.kind === 'transcript'), 'transcript notices go to the owner only');
+  assert.ok((await json('/notifications', 'tok-bob')).items.some((x) => x.kind === 'transcript' && x.to === 'bob@themindfactory.es'), 'whoever followed it live hears about the transcript too');
 
   // Renaming by hand stops later notes from renaming it.
   assert.equal((await json(`/recordings/${ID}`, 'tok-ana', { method: 'PATCH', body: '{"name":"Retro"}' })).name, 'Retro');
   assert.equal((await post(`/recordings/${ID}/live`, 'tok-ana', { segments: [] })).status, 409, 'a finished recording cannot go live again');
+});
+
+test('a recording kept private while live is hidden from the team until it is shared', async () => {
+  const P = '5a6b7c8d-1111-4222-8333-944455566677';
+  const meta = { name: 'One to one', createdAt: Date.now(), share: false };
+  assert.equal((await post(`/recordings/${P}/live`, 'tok-ana', { ...meta, segments: [] })).status, 200);
+  assert.equal((await json('/live', 'tok-bob')).length, 0);
+  assert.equal((await call(`/recordings/${P}`, 'tok-bob')).status, 404);
+  assert.ok(!(await json('/recordings', 'tok-bob')).some((r) => r.id === P));
+  assert.equal((await json(`/recordings/${P}`, 'tok-ana')).share, false, 'the owner still sees it');
+  assert.ok(!(await json('/notifications', 'tok-bob')).items.some((n) => n.kind === 'live' && n.url.endsWith(P)), 'no live notice');
+  await post(`/recordings/${P}/live`, 'tok-ana', { ...meta, share: true, segments: [] });
+  assert.equal((await json(`/recordings/${P}`, 'tok-bob')).id, P);
+  await until(async () => (await json('/notifications', 'tok-bob')).items.some((n) => n.kind === 'live' && n.url.endsWith(P)), 'the live notice once shared');
+  assert.equal((await call(`/recordings/${P}`, 'tok-ana', { method: 'DELETE' })).status, 200);
 });
 
 test('agent tokens are personal, read-only and revocable', async () => {
