@@ -38,6 +38,7 @@ export const api = {
     x.send(blob);
   }),
   savePrefs: (prefs) => j('me/prefs', body('PUT', prefs)),
+  renameSpeaker: (id, speaker, name) => j(`recordings/${id}/speakers`, body('PATCH', { speaker, name })),
   rename: (id, name) => j('recordings/' + id, body('PATCH', { name })),
   remove: (id) => j('recordings/' + id, { method: 'DELETE' }),
   transcribe: (id) => j(`recordings/${id}/transcribe`, { method: 'POST' }),

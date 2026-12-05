@@ -127,7 +127,10 @@ const shot = async (page, name) => {
 };
 // A computer shows one screen: the panes scroll inside, never the page (Víctor, 2026-12-05).
 const noPageScroll = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'the page scrolls on a computer');
-const noOverflow = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow');
+const noOverflow = async (page) => {
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth ? '' : `${document.documentElement.scrollWidth} > ${innerWidth} at ${location.hash}: ` + [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > innerWidth - 0.01 && !e.closest('.ambient-wrap')).slice(-6).map((e) => `${e.tagName}#${e.id}.${e.className}=${e.getBoundingClientRect().right}`).join(' | '));
+  assert.ok(!wide, `horizontal overflow: ${wide}`);
+};
 const watchErrors = (p) => { p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && errors.push(m.text())); };
 const startMic = async (p) => {
   await p.click('#record-fab');
@@ -338,6 +341,41 @@ await check('agents read the live meeting with a read-only token', async () => {
   await shot(dpage, '13-agents-desktop');
 });
 
+await check('live: the recorder sees who watches, a pause shows to everyone, anyone names a speaker, spend is shown', async () => {
+  await dpage.goto(BASE + '#/live/' + liveId);
+  await dpage.locator('#acta-stream .utterances li', { hasText: 'Perfecto, yo lo despliego el viernes.' }).waitFor({ timeout: 15000 });
+  // The recorder's screen is the same live view: who is watching and who joined.
+  await page.locator('#rec-bar .chip', { hasText: /\d+ watching/ }).waitFor({ timeout: 15000 });
+  await page.locator('#live-text .acta-event', { hasText: 'joined the meeting' }).first().waitFor({ timeout: 15000 });
+  assert.ok(await page.locator('[data-rec-flag=share]').isChecked() && await page.locator('[data-rec-flag=commands]').isChecked(), 'live for the team and requests to Cortex are on by default');
+  // Pause: everyone following sees it, and the transcript says who paused.
+  await page.click('#rec-pause');
+  assert.equal(await page.getAttribute('#rec-pause', 'aria-pressed'), 'true');
+  assert.match(await page.textContent('#rec-hint'), /Paused/);
+  await dpage.locator('#acta-bar .chip', { hasText: 'Paused' }).waitFor({ timeout: 15000 });
+  await dpage.locator('#acta-stream .acta-event', { hasText: 'paused the recording' }).waitFor({ timeout: 15000 });
+  await shot(page, '12a-recorder-paused-mobile');
+  await shot(dpage, '12b-live-paused-desktop');
+  await page.click('#rec-pause');
+  assert.doesNotMatch(await page.textContent('#rec-hint'), /Paused/);
+  await dpage.locator('#acta-stream .acta-event', { hasText: 'resumed the recording' }).waitFor({ timeout: 15000 });
+  assert.equal(await dpage.locator('#acta-bar .chip', { hasText: 'Paused' }).count(), 0);
+  // Anyone gives a speaker the right name; the recorder sees it too.
+  await dpage.locator('#acta-speakers .spk-name', { hasText: 'Laura' }).first().click();
+  await dpage.locator('#modal[open] #spk-name').fill('Laura Gómez');
+  await dpage.locator('#spk-name').press('Enter');
+  await dpage.locator('#acta-speakers .spk-name', { hasText: 'Laura Gómez' }).waitFor({ timeout: 10000 });
+  await page.locator('#rec-speakers .spk-name', { hasText: 'Laura Gómez' }).waitFor({ timeout: 15000 });
+  // What the meeting costs so far: ElevenLabs minutes and Cortex calls.
+  await dpage.locator('#acta-bar .usage', { hasText: 'ElevenLabs' }).waitFor();
+  assert.match(await dpage.textContent('#acta-bar .usage'), /Cortex \d+ calls?/);
+  await noOverflow(page);
+  assert.ok(await dpage.evaluate(() => document.querySelector('#acta').getBoundingClientRect().right <= innerWidth), 'the live minutes fit the width');
+  await noPageScroll(dpage);
+  await shot(page, '12c-recorder-names-mobile');
+  await shot(dpage, '12d-live-names-desktop');
+});
+
 await check('stop: transcribed with speakers, final notes, decisions and tasks with their moment', async () => {
   await page.getByRole('button', { name: 'Stop and save' }).click();
   await page.waitForURL(/#\/r\//);
@@ -488,7 +526,7 @@ await check('unfinished recording is recovered after a crash', async () => {
   const p2 = await phone.newPage();
   await p2.goto(BASE);
   await startMic(p2);
-  await p2.waitForTimeout(3500);
+  await p2.locator('#rec-time', { hasText: /^0:0[3-9]$/ }).waitFor({ timeout: 15000 }); // a few seconds of audio saved, however slow the start
   await p2.close({ runBeforeUnload: false });
   await page.goto(BASE + '#/');
   await page.reload();
