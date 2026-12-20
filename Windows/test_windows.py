@@ -12,6 +12,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+if sys.platform == "win32":
+    os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ["SystemRoot"]) / "Fonts"))
 
 import capture
 import jobs
@@ -244,6 +246,10 @@ class Startup(unittest.TestCase):
                 window = next(w for w in QT.topLevelWidgets() if isinstance(w, App) and w.isVisible())
                 observed.append(lock.is_file())
                 window.hide()
+                with patch.object(sys, "argv", ["Memois", "--compact"]):
+                    observed.append(main())
+                wait(window.floating.isVisible, 2)
+                observed.append(window.compact_mode and not window.isVisible())
                 observed.append(main())
                 wait(window.isVisible, 2)
                 observed.append(window.close())
@@ -260,7 +266,7 @@ class Startup(unittest.TestCase):
                 finally:
                     timer.stop()
                 self.assertFalse(lock.exists())
-            self.assertEqual(observed, [True, 0, True] * 2)
+            self.assertEqual(observed, [True, 0, True, 0, True] * 2)
             info.assert_not_called()
             choose_file.assert_not_called()
 
@@ -323,6 +329,7 @@ class Desktop(unittest.TestCase):
         w.record.click()
         self.assertIn("Elige un micrófono", w.info.text())
         w.system.setChecked(True)
+        w.settings["model"] = speech.BEST
         w.live.setChecked(True)
         w.record.click()
         self.assertIn("clave", w.info.text())

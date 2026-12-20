@@ -87,7 +87,8 @@ class Compact(QFrame):
         self.system = QCheckBox("Audio del sistema")
         self.system.toggled.connect(self.change_system)
         self.live = QCheckBox("Subtítulos en directo")
-        self.live.setToolTip("Envía audio a AssemblyAI y consume saldo")
+        self.live.setChecked(app.live.isChecked())
+        self.live.setToolTip(app.live.toolTip())
         self.live.toggled.connect(app.live.setChecked)
         app.live.toggled.connect(self.live.setChecked)
         body.addLayout(row(self.system, None, self.live))
@@ -165,6 +166,8 @@ class Compact(QFrame):
 
     def flip(self):
         if self.mode in ("expanded", "record"):
+            if self.app.live.isChecked():
+                self.app.preference(expand_subtitles=self.mode == "record")
             self.present("record" if self.mode == "expanded" else "expanded")
 
     def present(self, mode):
@@ -227,8 +230,8 @@ class Compact(QFrame):
         self.badge.setVisible(self.mode == "record" and active)
         self.caption.setVisible(self.mode == "expanded" and active)
         if self.mode == "check":
-            self.note.setText("Los subtítulos envían audio a AssemblyAI al grabar y consumen saldo."
-                              if active else "La prueba de niveles no guarda audio. Intro inicia y Esc cancela.")
+            self.note.setText(self.app.live.toolTip() if active else
+                              "La prueba de niveles no guarda audio. Intro inicia y Esc cancela.")
         elif self.mode == "expanded":
             self.note.setText(self.app.live_status() if active else "Subtítulos desactivados")
             if self.isVisible():
@@ -245,7 +248,7 @@ class Compact(QFrame):
             self.adjust_check()
         elif message:
             if self.mode == "record":
-                self.flip()
+                self.present("expanded")
             elif self.mode == "expanded":
                 self.resize(self.size().expandedTo(self.minimumSizeHint()))
 
@@ -290,7 +293,7 @@ class Compact(QFrame):
         elif self.mode == "check":
             self.adjust_check()
         else:
-            self.resize(self.sizeHint())
+            self.adjustSize()
         if screen:
             target = QPoint(*pos)
         else:

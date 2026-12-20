@@ -6,6 +6,7 @@ import threading
 import wave
 
 import capture
+import offline
 from library import RATE, Chunks, Meeting
 from PySide6.QtCore import QThread, Signal
 from speech import Live, transcribe
@@ -16,7 +17,7 @@ class Recording(QThread):
     warning = Signal(str)
     caption = Signal(str)
 
-    def __init__(self, root, name, microphone, system, live_key="", preview=False):
+    def __init__(self, root, name, microphone, system, live_key="", preview=False, live_local=False):
         super().__init__()
         self.root, self.name = root, name
         self.microphone, self.system = microphone, system
@@ -29,33 +30,44 @@ class Recording(QThread):
         self.samples = 0
         self.silent = 0
         self.live_key = live_key
+        self.live_local = live_local
         self.live = None
         self.sessions = []
         self.turns = {}
         self.turn_lock = threading.Lock()
         self.stream_lock = threading.Lock()
 
-    def set_live(self, key):
+    def set_live(self, key="", local=False):
         with self.stream_lock:
             self.live_key = key
-            if not key and self.live:
+            self.live_local = local
+            if not key and not local and self.live:
                 self.live.stop.set()
                 self.live = None
 
     def on_turn(self, session, index, text):
         with self.turn_lock:
-            self.turns[session, index] = text
+            if text:
+                self.turns[session, index] = text
+            else:
+                self.turns.pop((session, index), None)
             # Keep the live view bounded. The full transcript is saved at the end.
             recent = sorted(self.turns)[-100:]
             self.caption.emit("\n".join(self.turns[i] for i in recent))
 
     def stream(self, pcm):
         with self.stream_lock:
-            if not self.live_key:
+            if not self.live_key and not self.live_local:
                 return
             if self.live is None:
                 session = len(self.sessions)
-                self.live = Live(self.live_key, lambda i, t: self.on_turn(session, i, t), self.warning.emit)
+                def update(i, text):
+                    self.on_turn(session, i, text)
+
+                if self.live_local:
+                    self.live = offline.Live(update, self.warning.emit)
+                else:
+                    self.live = Live(self.live_key, update, self.warning.emit)
                 self.sessions.append(self.live)
                 self.live.thread.start()
             self.live.push(pcm)

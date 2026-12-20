@@ -93,6 +93,7 @@ class App(QMainWindow):
         self.preparing = self.compact_mode = False
         self.after_preview = None
         self.sound_started = False
+        self.key_warning = ""
         central = QWidget()
         self.setCentralWidget(central)
         app = layout(central, gap=0)
@@ -233,12 +234,17 @@ class App(QMainWindow):
         self.search.selectAll()
 
     def enter_compact(self):
-        if self.work or (self.recording and self.recording.preview and not self.preparing):
+        if self.work or QApplication.activeModalWidget() or (
+                self.recording and self.recording.preview and not self.preparing):
             return
         self.compact_mode = True
         self.hide()
         if not self.preparing:
-            self.floating.present("record" if self.recording else "idle")
+            self.floating.present(self.panel_mode() if self.recording else "idle")
+
+    def panel_mode(self):
+        expanded = self.floating.warning.text() or (self.live.isChecked() and self.settings.get("expand_subtitles", True))
+        return "expanded" if expanded else "record"
 
     def preference(self, **fields):
         try:
@@ -301,8 +307,7 @@ class App(QMainWindow):
         self.system = QCheckBox("Grabar audio del sistema")
         self.system.setChecked(self.settings.get("system", True))
         self.live = QCheckBox("Subtítulos en directo")
-        self.live.setChecked(False)
-        self.live.setToolTip("Envía audio a AssemblyAI durante la grabación. Consume saldo.")
+        self.live.setChecked(self.default_live())
         box.addLayout(row(self.system, None, self.live))
         self.device_help = label("", "warning", True)
         box.addWidget(self.device_help)
@@ -441,6 +446,7 @@ class App(QMainWindow):
                 changed_startup = True
             save_json(self.config, data)
             self.settings = data
+            self.live.setChecked(self.default_live())
             self.shortcut.setText(self.settings["hotkey"])
             if data["mic"] is not None and self.mic.findData(data["mic"]) < 0:
                 self.mic.insertItem(self.mic.count() - 1, "No disponible · " + data["mic"], data["mic"])
@@ -521,19 +527,33 @@ class App(QMainWindow):
     def local(self):
         return self.settings.get("model", offline.MODE) == offline.MODE
 
+    def default_live(self):
+        return self.local() and self.settings.get("local_subtitles", False)
+
     def update_privacy(self):
-        if self.live.isChecked():
-            text = "Los subtítulos envían el audio a AssemblyAI y consumen saldo."
-        elif self.local():
-            text = "Audio y transcripción en español en este equipo. No necesitas conexión."
+        if self.local():
+            hint = "Subtítulos en español en este equipo, sin clave ni conexión."
+            text = hint if self.live.isChecked() else "Audio y transcripción en español en este equipo. No necesitas conexión."
         else:
-            text = "El audio se guarda en este equipo. Solo se envía si eliges transcribirlo."
+            hint = "Los subtítulos envían el audio a AssemblyAI y consumen saldo."
+            text = hint if self.live.isChecked() else "El audio se guarda en este equipo. Solo se envía si eliges transcribirlo."
+        self.live.setToolTip(hint)
+        if hasattr(self, "floating"):
+            self.floating.live.setToolTip(hint)
         self.privacy.setText(text)
 
     def toggle_captions(self, enabled):
         rec = self.recording
+        if not enabled and self.key_warning:
+            if self.floating.warning.text() == self.key_warning:
+                self.floating.set_warning()
+            if self.info.text() == self.key_warning:
+                self.notice()
+            self.key_warning = ""
         if rec and not rec.preview and not rec.stop.is_set():
-            if enabled:
+            if enabled and self.local():
+                rec.set_live(local=True)
+            elif enabled:
                 key = self.get_key()
                 if not key or QMessageBox.question(
                         self.floating if self.floating.isVisible() else self, "Subtítulos en directo",
@@ -551,6 +571,8 @@ class App(QMainWindow):
 
     def live_status(self):
         stream = self.recording.live if self.recording else None
+        if self.local():
+            return stream.status if stream else "Cargando el modelo local…"
         if not stream:
             return "Conectando a AssemblyAI…"
         language = f" · {stream.language}" if stream.language else ""
@@ -829,6 +851,7 @@ class App(QMainWindow):
             return
         self.preparing = False
         self.after_preview = None
+        self.live.setChecked(self.default_live())
         self.idle_panel()
         if self.recording:
             self.stop()
@@ -864,8 +887,9 @@ class App(QMainWindow):
     def confirm_check(self):
         if not self.preparing or not self.recording or self.recording.stop.is_set():
             return
-        if self.live.isChecked() and not self.get_key():
-            self.floating.set_warning(self.info.text())
+        if self.live.isChecked() and not self.local() and not self.get_key():
+            self.key_warning = self.info.text()
+            self.floating.set_warning(self.key_warning)
             return
         self.after_preview = "record"
         self.floating.confirm.setDisabled(True)
@@ -891,8 +915,9 @@ class App(QMainWindow):
             self.start_error("Elige un micrófono o activa el audio del sistema.")
             return
         live = self.live.isChecked() and not preview
-        key = self.get_key() if live else ""
-        if live and not key:
+        cloud_live = live and not self.local()
+        key = self.get_key() if cloud_live else ""
+        if cloud_live and not key:
             self.start_error(self.info.text())
             return
         try:
@@ -902,7 +927,8 @@ class App(QMainWindow):
             return
         self.notice()
         self.player.stop()
-        self.recording = jobs.Recording(self.root, self.name.text(), mic, system, key, preview)
+        self.recording = jobs.Recording(self.root, self.name.text(), mic, system, key, preview,
+                                        live_local=live and not cloud_live)
         self.recording.levels.connect(self.on_level)
         self.recording.warning.connect(self.recording_warning)
         self.recording.caption.connect(self.on_caption)
@@ -946,7 +972,7 @@ class App(QMainWindow):
         elif not self.recording.preview:
             if not self.sound_started:
                 self.sound_started = True
-                self.floating.present("record")
+                self.floating.present(self.panel_mode())
                 if self.settings.get("effects", True):
                     dialogs.play_sound(self.settings.get("start_sound", "SystemAsterisk"))
             self.state.setText("●  GRABANDO")
@@ -1007,7 +1033,7 @@ class App(QMainWindow):
                 except OSError as error:
                     self.notice(f"Se guardó el audio, pero no el cambio de nombre. {error}", True)
             self.name.clear()
-            self.live.setChecked(False)
+            self.live.setChecked(self.default_live())
             self.meetings.insert(0, rec.meeting)
             self.search.clear()
             self.show_meeting(rec.meeting)
@@ -1364,6 +1390,7 @@ def main():
     try:
         home = Path(os.environ["LOCALAPPDATA"]) / "Memois"
         home.mkdir(parents=True, exist_ok=True)
+        compact = "--compact" in sys.argv
         lock = QLockFile(str(home / ".running.lock"))
         lock.setStaleLockTime(0)
         if not lock.tryLock(0):
@@ -1371,26 +1398,32 @@ def main():
             if pid:
                 # A second launch only wakes our window. Never receive files or commands.
                 client = QLocalSocket()
-                client.connectToServer(f"Memois-{pid}", QLocalSocket.WriteOnly)
+                suffix = "-compact" if compact else ""
+                client.connectToServer(f"Memois-{pid}{suffix}", QLocalSocket.WriteOnly)
                 if client.waitForConnected(800):
                     return 0
             QMessageBox.information(None, "Memois", "Memois ya está abierto o la carpeta de datos está bloqueada. Revisa la bandeja del sistema.")
             return 1
         window = App(home)
-        server = QLocalServer(window)
-        server.setSocketOptions(QLocalServer.UserAccessOption)
 
-        def activate():
-            while server.hasPendingConnections():
-                server.nextPendingConnection().deleteLater()
-            window.restore()
+        def listen(suffix, action):
+            server = QLocalServer(window)
+            server.setSocketOptions(QLocalServer.UserAccessOption)
 
-        server.newConnection.connect(activate)
-        server.listen(f"Memois-{os.getpid()}")
+            def activate():
+                while server.hasPendingConnections():
+                    server.nextPendingConnection().deleteLater()
+                action()
+
+            server.newConnection.connect(activate)
+            server.listen(f"Memois-{os.getpid()}{suffix}")
+            return server
+
+        servers = [listen("", window.restore), listen("-compact", window.enter_compact)]
     except (OSError, ValueError, TypeError, KeyError) as error:
         QMessageBox.critical(None, "Memois", f"No se han podido abrir los datos locales. {error}")
         return 1
-    if "--compact" in sys.argv:
+    if compact:
         window.enter_compact()
     elif "--background" not in sys.argv or not window.tray:
         window.show()
@@ -1399,7 +1432,8 @@ def main():
     try:
         return qt.exec()
     finally:
-        server.close()
+        for server in servers:
+            server.close()
         lock.unlock()
 
 

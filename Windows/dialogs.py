@@ -99,6 +99,7 @@ class Settings(QDialog):
         self.diarize = QCheckBox("Distinguir las voces de los participantes")
         self.diarize.setChecked(self.data.get("speakers", True))
         box.addWidget(self.diarize)
+        self.local_subtitles = self.setting(box, "Activar subtítulos locales al empezar a grabar", "local_subtitles")
         self.model_help = label("", "muted", True)
         box.addWidget(self.model_help)
         self.model.currentIndexChanged.connect(self.update_diarization)
@@ -116,8 +117,8 @@ class Settings(QDialog):
         self.forget.toggled.connect(self.key.setDisabled)
         box.addWidget(self.key)
         box.addWidget(self.forget)
-        box.addWidget(label("Windows protege la clave para tu usuario. Los subtítulos en directo y los modelos "
-                            "de AssemblyAI envían audio al proveedor y consumen saldo.", "muted", True))
+        box.addWidget(label("Windows protege la clave para tu usuario. Con AssemblyAI, tanto la transcripción "
+                            "como los subtítulos envían audio al proveedor y consumen saldo.", "muted", True))
         box.addStretch()
 
     def shortcuts_tab(self):
@@ -223,14 +224,18 @@ class Settings(QDialog):
         box.addLayout(row(label(f"Memois {version}", "section"), None, self.updates))
         self.update_result = label("La consulta comprueba las versiones de Windows en GitHub.", "muted", True)
         box.addWidget(self.update_result)
-        box.addWidget(button("Ver descargas públicas", lambda: QDesktopServices.openUrl(QUrl(RELEASES)), "link"),
-                      0, Qt.AlignLeft)
+        self.download_url = RELEASES
+        self.download = button("Ver descargas públicas", lambda: QDesktopServices.openUrl(
+                               QUrl(self.download_url)), "link")
+        box.addWidget(self.download, 0, Qt.AlignLeft)
         box.addStretch()
 
     def check_updates(self):
         import json
         import re
         self.updates.setEnabled(False)
+        self.download.setText("Ver descargas públicas")
+        self.download_url = RELEASES
         self.update_result.setText("Consultando GitHub…")
         self.network = QNetworkAccessManager(self)
         request = QNetworkRequest(QUrl("https://api.github.com/repos/VMRam95/memois/releases"))
@@ -242,21 +247,26 @@ class Settings(QDialog):
             try:
                 releases = json.loads(bytes(reply.readAll()))
                 versions = [item["tag_name"][9:] for item in releases if not item["prerelease"]
-                            and re.fullmatch(r"windows-v\d+\.\d+\.\d+", item["tag_name"])]
+                            and not item.get("draft") and re.fullmatch(r"windows-v[0-9]+\.[0-9]+\.[0-9]+", item["tag_name"])]
                 latest = max(versions, key=version_parts)
-                self.update_result.setText(f"Disponible la versión {latest}. Descarga el ZIP de Windows."
-                    if version_parts(latest) > version_parts(self.parent().application_version)
-                    else "Tienes la versión más reciente de Windows.")
+                if version_parts(latest) > version_parts(self.parent().application_version):
+                    self.update_result.setText(f"Disponible la versión {latest}. Comprueba la suma y extrae el ZIP en otra carpeta.")
+                    self.download_url = RELEASES + "/tag/windows-v" + latest
+                    self.download.setText(f"Ver ZIP y suma de la versión {latest}")
+                else:
+                    self.update_result.setText("Tienes la versión más reciente de Windows.")
             except (TypeError, KeyError, ValueError):
                 self.update_result.setText("No se pudo consultar la versión. Puedes abrir las descargas públicas.")
             reply.deleteLater()
+            self.network.deleteLater()
 
         reply.finished.connect(finish)
 
     def update_diarization(self):
         local = self.model.currentData() == offline.MODE
-        self.diarize.setEnabled(not local)
-        self.model_help.setText("El modo local transcribe en español sin cuenta ni clave. No distingue voces."
+        self.diarize.setVisible(not local)
+        self.local_subtitles.setVisible(local)
+        self.model_help.setText("Transcripción y subtítulos en español sin cuenta ni clave. No distingue voces."
                                 if local else "Este modelo requiere tu clave y saldo en AssemblyAI.")
 
     def save(self):
@@ -272,6 +282,7 @@ class Settings(QDialog):
             elif key:
                 self.data["key"] = native.protect_key(key)
             self.data.update(model=self.model.currentData(), speakers=self.diarize.isChecked(),
+                             local_subtitles=self.local_subtitles.isChecked(),
                              hotkey=shortcut, photo_key=photo, mic=self.mic.currentData(),
                              startup=self.autostart.isChecked(), tray=self.tray.isChecked(),
                              confirm=self.confirm.isChecked(), free_position=self.movable.isChecked(),

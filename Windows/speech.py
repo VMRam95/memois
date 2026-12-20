@@ -72,10 +72,9 @@ def transcribe(path, key, model, speakers, job, progress, stop):
         stop.wait(3)
 
 
-class Live:
-    """Streaming failures must never block the local recorder."""
-    def __init__(self, key, caption, warn):
-        self.key = key
+class CaptionStream:
+    """Caption processing never waits on the audio thread."""
+    def __init__(self, caption, warn):
         self.caption = caption
         self.warn = warn
         self.status = "Conectando…"
@@ -92,7 +91,14 @@ class Live:
             self.audio.put_nowait(pcm)
         except queue.Full:
             self.stop.set()
-            self.warn("Subtítulos detenidos por conexión lenta. La grabación sigue en el PC.")
+            self.warn("Los subtítulos no siguen el ritmo del audio. La grabación continúa en el PC.")
+
+
+class Live(CaptionStream):
+    """AssemblyAI is only used when explicitly selected."""
+    def __init__(self, key, caption, warn):
+        super().__init__(caption, warn)
+        self.key = key
 
     def run(self):
         ws = None

@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +13,8 @@ import capture
 import dialogs
 import jobs
 import native
+import offline
+import speech
 from app import App
 from library import load_meetings
 from PySide6.QtCore import QPoint, Qt, QTimer
@@ -138,6 +141,7 @@ class Panel(unittest.TestCase):
 
     def test_check_without_sources_can_be_fixed_or_cancelled(self):
         w, p = self.w, self.p
+        w.settings["model"] = speech.BEST
         self.prepare()
         p.system.setChecked(False)
         wait(lambda: p.confirm.isEnabled())
@@ -170,6 +174,35 @@ class Panel(unittest.TestCase):
         self.assertTrue(w.record.isEnabled() and w.preview.isEnabled())
         self.assertFalse(any(w.root.iterdir()))
 
+    def test_guide_opens_the_copy_beside_the_executable(self):
+        with patch("dialogs.sys.frozen", True, create=True), patch("dialogs.QDesktopServices.openUrl") as launch:
+            with patch("dialogs.sys.executable", str(self.home / "Memois.exe")):
+                dialog = dialogs.Settings(self.w)
+                next(b for b in dialog.findChildren(QPushButton) if b.text() == "Guía de Memois").click()
+        self.assertEqual(Path(launch.call_args.args[0].toLocalFile()), self.home / "Guia-Memois.html")
+
+    def test_updates_skip_prereleases_and_only_open_version_pages(self):
+        dialog = dialogs.Settings(self.w)
+        with patch("dialogs.QNetworkAccessManager") as network, patch("dialogs.QDesktopServices.openUrl") as launch:
+            reply = network.return_value.get.return_value
+            for tags, text in [
+                ([{"tag_name": "windows-v1.9.0", "prerelease": True},
+                  {"tag_name": "windows-v2.0.0", "draft": True, "prerelease": False},
+                  {"tag_name": "macos-v2.0.0", "prerelease": False},
+                  {"tag_name": "windows-v1.1.0", "prerelease": False}], "más reciente"),
+                ({"message": "no connection"}, "No se pudo"),
+                ([{"tag_name": "windows-v1.2.0", "prerelease": False},
+                  {"tag_name": "windows-v1.11.0", "prerelease": False}], "Disponible la versión 1.11.0"),
+            ]:
+                reply.readAll.return_value = json.dumps(tags).encode()
+                dialog.updates.click()
+                reply.finished.connect.call_args.args[0]()
+                self.assertIn(text, dialog.update_result.text())
+                self.assertTrue(dialog.updates.isEnabled())
+            launch.assert_not_called()
+            dialog.download.click()
+            self.assertEqual(launch.call_args.args[0].toString(), dialogs.RELEASES + "/tag/windows-v1.11.0")
+
     def test_move_clamp_and_restore(self):
         w, p = self.w, self.p
         w.settings["position"] = [-9000, 8000]
@@ -194,6 +227,7 @@ class Panel(unittest.TestCase):
 
     def test_toggle_captions_only_with_consent(self):
         w, p = self.w, self.p
+        w.settings["model"] = speech.BEST
         self.record()
         p.expand.click()
         with patch.object(jobs, "Live") as streaming, patch.object(w, "get_key", return_value="example"):
@@ -221,6 +255,102 @@ class Panel(unittest.TestCase):
                 wait(lambda: not w.recording)
             self.assertEqual(w.selected.data["live_text"], "Hola Seguimos")
             self.assertFalse(w.live.isChecked())
+
+    def test_live_spanish_sample_without_network(self):
+        w, p = self.w, self.p
+        raw = bytearray()
+        offline.decode(Path(__file__).with_name("Prueba de Memois.mp3").resolve(), threading.Event(), raw.extend)
+
+        def replay(mic, system, stop, on_block, warn):
+            for pos in range(0, len(raw), capture.BLOCK_BYTES):
+                block = bytes(raw[pos:pos + capture.BLOCK_BYTES])
+                on_block(block, capture._level(block), 0)
+                if stop.wait(0.02):
+                    return
+            for _ in range(15):
+                on_block(bytes(capture.BLOCK_BYTES), 0, 0)
+            stop.wait(40)
+
+        with (patch("speech.websocket.create_connection") as socket, patch("speech.request") as upload,
+              patch.object(w, "get_key") as key):
+            self.prepare()
+            p.live.click()
+            p.name.setText("Prueba con el MP3 de Memois")
+            self.assertIn("sin clave", p.note.text())
+            with patch("capture.run", replay):
+                p.confirm.click()
+                wait(lambda: w.sound_started and not w.preparing)
+                self.assertEqual(p.mode, "expanded")
+                p.expand.click()
+                self.assertTrue(p.badge.isVisible())
+                self.assertFalse(w.settings["expand_subtitles"])
+                p.expand.click()
+                wait(lambda: "calendario" in p.caption.toPlainText().lower(), 30)
+                self.assertIn("local", w.live_status())
+                wait(lambda: w.recording.samples >= len(raw) // 2 + capture.RATE)
+                snap(p, "compacto-subtitulos-locales")
+                p.stop.click()
+                wait(lambda: not w.recording, 40)
+            socket.assert_not_called()
+            upload.assert_not_called()
+            key.assert_not_called()
+        self.assertIn("calendario", w.selected.data["live_text"].lower())
+        items, errors = load_meetings(w.root)
+        self.assertFalse(errors)
+        self.assertEqual(items[0].data["live_text"], w.selected.data["live_text"])
+
+    def test_missing_local_model_keeps_recording(self):
+        w, p = self.w, self.p
+        self.record()
+        p.expand.click()
+        with patch("offline.recognizer", side_effect=RuntimeError()), patch("jobs.Live") as cloud:
+            p.live.click()
+            wait(lambda: "subtítulos locales" in p.warning.text())
+            self.assertTrue(p.warning.isVisible())
+            samples = w.recording.samples
+            p.live.click()
+            wait(lambda: w.recording.samples > samples)
+            self.assertFalse(w.recording.live)
+            p.stop.click()
+            wait(lambda: not w.recording)
+            self.assertTrue(w.selected.audio.exists())
+            cloud.assert_not_called()
+
+    def test_caption_preference_only_applies_to_local(self):
+        w = self.w
+
+        def always_local():
+            dialog = QApplication.activeModalWidget()
+            dialog.local_subtitles.setChecked(True)
+            dialog.save()
+
+        with patch("native.check_shortcuts"):
+            QTimer.singleShot(0, always_local)
+            w.open_settings()
+        self.assertTrue(w.live.isChecked())
+        self.prepare()
+        self.assertTrue(self.p.live.isChecked())
+        self.p.cancel.click()
+        wait(lambda: not w.recording)
+        fresh = App(self.home, desktop=False)
+        self.assertTrue(fresh.live.isChecked())
+        fresh.close()
+        fresh.deleteLater()
+
+    def test_changing_to_cloud_resets_captions(self):
+        w = self.w
+        w.live.setChecked(True)
+        def select_cloud():
+            dialog = QApplication.activeModalWidget()
+            dialog.model.setCurrentIndex(1)
+            dialog.save()
+        with patch("native.check_shortcuts"):
+            QTimer.singleShot(0, select_cloud)
+            w.open_settings()
+        self.assertFalse(w.local())
+        self.assertFalse(w.live.isChecked())
+        self.assertFalse(self.p.live.isChecked())
+        self.assertIn("AssemblyAI", self.p.live.toolTip())
 
     def test_assign_shortcuts_and_reset(self):
         w = self.w
