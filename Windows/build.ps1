@@ -36,12 +36,15 @@ New-Item -ItemType Directory -Force $licenses | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $licenses
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE-BlaBlaBla') -Destination $licenses
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY.txt') -Destination $licenses
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LEEME.txt') -Destination $target
+foreach ($file in 'LEEME.txt', 'Guia-Memois.html', 'HANDOFF.md') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $target
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Prueba de Memois.mp3') -Destination $target
 & $python (Join-Path $PSScriptRoot 'licenses.py') $licenses
 if ($LASTEXITCODE -ne 0) { throw 'No se pudieron reunir las licencias.' }
 foreach ($file in 'Memois.exe', '_internal\python312.dll', '_internal\vosk\libvosk.dll',
-    "_internal\$model\am\final.mdl", '_internal\icon_256.png', 'Licenses\LICENSE', 'LEEME.txt') {
+    "_internal\$model\am\final.mdl", '_internal\icon_256.png', 'Licenses\LICENSE', 'LEEME.txt',
+    'Guia-Memois.html', 'HANDOFF.md', 'Prueba de Memois.mp3') {
     if (-not (Test-Path -LiteralPath (Join-Path $target $file))) { throw "Falta $file" }
 }
 

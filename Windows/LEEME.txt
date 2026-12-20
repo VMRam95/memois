@@ -1,4 +1,8 @@
-Memois para Windows 11 de 64 bits
+Memois 1.1.0 para Windows 11 de 64 bits
+
+Abre Guia-Memois.html para ver los pasos con imágenes. Pulsa F1 desde
+la ventana principal para volver a abrirla. En HANDOFF.md tienes las
+instrucciones para otra persona o para Claude.
 
 Extrae todo el ZIP a una carpeta de tu usuario. Abre Memois.exe.
 Conserva _internal junto al ejecutable. Funciona sin Python, sin terminal,
@@ -13,14 +17,22 @@ antes de usar una transcripción. La muestra contiene voz sintética de eSpeak N
 Para grabar una reunión, usa Nueva grabación. Elige el micrófono y decide
 si quieres incluir el audio del sistema. Conecta los auriculares antes de
 abrir Memois o pulsa Actualizar. Usa Probar niveles, habla y comprueba la señal.
-Grabar y Parar comparten el atajo Ctrl+Mayús+R. Durante la grabación,
-Ctrl+Mayús+S permite seleccionar una zona de la pantalla.
+Pulsa Compacto si quieres tener solo la barra flotante. Pulsa Grabar,
+confirma las fuentes con Intro o cancela con Esc. Una vez en marcha,
+Foto captura una zona y Ampliar muestra los controles y los subtítulos.
+Parar guarda el audio. Abrir recupera la ventana principal.
+Ctrl+Mayús+R prepara, cancela o para según el estado. Ctrl+Mayús+S
+permite seleccionar una zona mientras se graba. Personaliza o restablece
+ambas combinaciones en Ajustes > Atajos y pulsa Guardar ajustes.
 
 Para distinguir voces o trabajar con otros idiomas, entra en Ajustes,
-introduce tu propia clave de AssemblyAI y selecciona su modelo. Para los
-subtítulos en directo también necesitas la clave. Estas opciones envían audio
-a AssemblyAI y pueden consumir saldo. Informa a los participantes antes
-de grabar y confirma que puedes compartir el contenido.
+abre Transcripción, introduce tu clave de AssemblyAI y elige su modelo.
+La guía explica cómo obtener el crédito de prueba, que es limitado.
+Con Español local, tanto el texto como los subtítulos funcionan gratis
+sin clave ni conexión. Para verlos al grabar marca Subtítulos en directo.
+Con un modelo de AssemblyAI, ambas funciones envían audio y consumen saldo.
+No compartas tu clave por chat, correo o capturas. Informa a los participantes
+antes de grabar y confirma que puedes compartir el contenido.
 
 Las grabaciones se guardan en %LOCALAPPDATA%\Memois\Grabaciones.
 Los audios y textos se conservan sin cifrar. La clave usa la protección

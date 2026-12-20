@@ -25,11 +25,18 @@
 ## Windows 11 x64
 
 The [portable Windows edition](Windows/README.md) in this fork includes offline
-Spanish transcription and a synthetic audio sample. Download the Windows ZIP
+Spanish transcription, live captions, a compact panel, configurable global
+shortcuts and a synthetic audio sample. Download the Windows ZIP
 from [the fork's releases](https://github.com/VMRam95/memois/releases),
 extract the whole folder and open **Memois.exe**. Keep `_internal` beside it.
 No GitHub account or build tools are required. AssemblyAI features use your
 own API key.
+
+[Download the illustrated Windows guide in Spanish](https://github.com/VMRam95/memois/releases/download/windows-v1.1.0/Guia-Memois.html),
+[open the printable PDF](https://github.com/VMRam95/memois/releases/download/windows-v1.1.0/Guia-Memois.pdf)
+or [read the setup instructions](Windows/HANDOFF.md). The guide is included
+in the ZIP. Press **F1** in the main window to open it. Version 1.1.0 adds a
+compact recorder, global shortcut settings and a seekable audio waveform.
 
 ## Features
 
