@@ -69,6 +69,7 @@ class Panel(unittest.TestCase):
         self.assertTrue(p.isVisible())
         self.assertTrue(p.windowFlags() & Qt.WindowStaysOnTopHint)
         self.assertEqual(p.mode, "idle")
+        self.assertEqual(p.size(), p.sizeHint())
         p.start.click()
         self.assertTrue(w.preparing and w.recording.preview)
         wait(lambda: p.confirm.isEnabled())
@@ -81,6 +82,7 @@ class Panel(unittest.TestCase):
         QTest.keyClick(self.p.name, Qt.Key_Return)
         wait(lambda: self.p.mode == "record" and self.w.sound_started)
         self.assertFalse(self.w.recording.preview)
+        self.assertEqual(self.p.size(), self.p.sizeHint())
 
     def test_full_path_and_restart(self):
         w, p = self.w, self.p
@@ -111,11 +113,13 @@ class Panel(unittest.TestCase):
         snap(p, "compacto-ampliado")
         QTest.keyClick(p.name, Qt.Key_Escape)
         self.assertEqual(p.mode, "record")
+        self.assertEqual(p.size(), p.sizeHint())
         p.expand.click()
         self.assertEqual(p.width(), 530)
         p.stop.click()
         wait(lambda: not w.recording)
         self.assertEqual(p.mode, "idle")
+        self.assertEqual(p.size(), p.sizeHint())
         p.full.click()
         self.assertTrue(w.isVisible())
         self.assertFalse(p.isVisible())
@@ -397,6 +401,7 @@ class Panel(unittest.TestCase):
             wait(lambda: w.preparing and p.confirm.isEnabled())
             QTest.keyClick(p.name, Qt.Key_Return)
             wait(lambda: w.sound_started and p.mode == "record")
+            self.assertEqual(p.size(), p.sizeHint())
             snap(p, "atajo-grabando")
             from unittest.mock import Mock
             screen = Mock()

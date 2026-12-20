@@ -215,8 +215,9 @@ class Compact(QFrame):
             self.confirm.setEnabled(False)
         self.warning.setVisible(bool(self.warning.text()) and big)
         self.update_captions()
-        self.place()
+        # Qt updates the size hints of the newly visible controls when shown.
         self.show()
+        self.place()
         if checking:
             self.activateWindow()
             self.name.setFocus()
@@ -293,7 +294,7 @@ class Compact(QFrame):
         elif self.mode == "check":
             self.adjust_check()
         else:
-            self.adjustSize()
+            self.resize(self.sizeHint())
         if screen:
             target = QPoint(*pos)
         else:
