@@ -1,0 +1,7 @@
+# CPython 3.12 x64
+PySide6-Essentials==6.10.0
+PySide6-Addons==6.10.0
+websocket-client==1.9.0
+PyAudioWPatch==0.2.12.9; sys_platform == "win32"
+vosk==0.3.45; sys_platform != "darwin"
+vosk==0.3.44; sys_platform == "darwin"
