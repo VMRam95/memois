@@ -52,7 +52,8 @@ def fake_module(devices, loopback, feeds, fail_open=()):
         terminated = False
 
         def get_host_api_info_by_type(self, _):
-            return {"index": 0, "defaultInputDevice": 0}
+            return {"index": 0, "defaultInputDevice": 0 if devices else -1,
+                    "defaultOutputDevice": 1 if loopback else -1}
 
         def get_device_count(self):
             return len(devices)
@@ -112,7 +113,14 @@ class CaptureTests(unittest.TestCase):
     def test_microphones_lists_wasapi_inputs_without_loopback(self):
         mod, _ = fake_module([MIC, LOOP, OTHER_API], LOOP, {})
         with mock.patch.object(capture, "_pyaudio", return_value=mod):
-            self.assertEqual(capture.microphones(), ["Mic (USB)"])
+            self.assertEqual(capture.devices(), (["Mic (USB)"], True))
+
+    def test_device_check_when_no_endpoints_are_active(self):
+        mod, _ = fake_module([], None, {})
+        with mock.patch.object(capture, "_pyaudio", return_value=mod):
+            self.assertEqual(capture.devices(), ([], False))
+        with self.assertRaisesRegex(RuntimeError, "no hay micrófono.*no hay salida"):
+            collect(mod, 1)
 
     def test_mixes_both_sources_into_16k_mono_blocks(self):
         mod, streams = fake_module([MIC, LOOP], LOOP,
@@ -129,7 +137,7 @@ class CaptureTests(unittest.TestCase):
 
     def test_silent_system_does_not_cut_or_shift_microphone(self):
         # loopback delivers nothing while nothing plays: mic keeps the clock
-        mod, streams = fake_module([MIC, LOOP], LOOP, {"Mic (USB)": {}})
+        mod, _ = fake_module([MIC, LOOP], LOOP, {"Mic (USB)": {}})
         blocks, warnings = collect(mod, 6)
         self.assertEqual(len(blocks), 6)
         self.assertTrue(all(len(p) == capture.BLOCK_BYTES for p, _, _ in blocks))
@@ -168,9 +176,9 @@ class CaptureTests(unittest.TestCase):
             if len(count) == 2:
                 streams[0].active = False  # device unplugged
 
-        with mock.patch.object(capture, "_pyaudio", return_value=mod):
-            with self.assertRaisesRegex(RuntimeError, "dejado de funcionar"):
-                capture.run("", False, stop, on_block, lambda m: None)
+        with mock.patch.object(capture, "_pyaudio", return_value=mod), \
+                self.assertRaisesRegex(RuntimeError, "dejado de funcionar"):
+            capture.run("", False, stop, on_block, lambda m: None)
         self.assertTrue(streams[0].closed)
 
     def test_disconnect_of_one_source_warns_and_keeps_other(self):
@@ -197,9 +205,9 @@ class CaptureTests(unittest.TestCase):
         def on_block(*_):
             raise OSError("disco lleno")
 
-        with mock.patch.object(capture, "_pyaudio", return_value=mod):
-            with self.assertRaisesRegex(OSError, "disco lleno"):
-                capture.run("", False, threading.Event(), on_block, print)
+        with mock.patch.object(capture, "_pyaudio", return_value=mod), \
+                self.assertRaisesRegex(OSError, "disco lleno"):
+            capture.run("", False, threading.Event(), on_block, print)
         self.assertTrue(streams[0].closed)
         self.assertTrue(mod.PyAudio.terminated)
 

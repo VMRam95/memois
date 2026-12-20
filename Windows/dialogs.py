@@ -1,15 +1,23 @@
 """Small modal dialogs for user choices that do not change the selected meeting."""
-from pathlib import Path
 import sys
+from pathlib import Path
 
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices, QKeySequence
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFormLayout, QKeySequenceEdit,
-                               QLineEdit, QMessageBox, QPlainTextEdit)
 import native
 import offline
 import speech
 from library import clock
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QKeySequenceEdit,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+)
 from widgets import Choice, button, field, frame, label, layout, row
 
 RECORD = "Ctrl+Shift+R"

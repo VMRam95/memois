@@ -1,14 +1,24 @@
 """Memois Qt controls. Palette from MainWindowView.swift and BlaBlaBla Windows."""
+import sys
 from collections import deque
 from pathlib import Path
-import sys
-
-from PySide6.QtCore import Qt, QRect, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QRubberBand, QSizePolicy, QVBoxLayout, QWidget)
 
 from library import clock
+from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QRubberBand,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 ICON = Path(__file__).resolve().parent / "icon_256.png" if getattr(sys, "frozen", False) else (
     Path(__file__).resolve().parents[1] / "Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png")

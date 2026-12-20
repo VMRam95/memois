@@ -1,16 +1,9 @@
 """Memois for Windows."""
 import html
 import os
-from pathlib import Path
 import shutil
 import sys
-
-from PySide6.QtCore import QLockFile, QSignalBlocker, Qt, QUrl
-from PySide6.QtGui import QCursor, QDesktopServices, QFont, QIcon, QKeySequence, QPixmap, QShortcut
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QInputDialog, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar, QScrollArea, QSizePolicy,
-    QSlider, QStackedWidget, QSystemTrayIcon, QTextBrowser, QWidget)
+from pathlib import Path
 
 import capture
 import dialogs
@@ -19,8 +12,51 @@ import native
 import offline
 import speech
 from library import EXTENSIONS, Meeting, clock, load_meetings, read_json, save_json
-from widgets import (ICON, STYLE, Choice, Floating, Region, Wave, button, field, frame, label,
-                     layout, row)
+from PySide6.QtCore import QLockFile, QSignalBlocker, Qt, QUrl
+from PySide6.QtGui import (
+    QCursor,
+    QDesktopServices,
+    QFont,
+    QIcon,
+    QKeySequence,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QFileDialog,
+    QInputDialog,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QStackedWidget,
+    QSystemTrayIcon,
+    QTextBrowser,
+    QWidget,
+)
+from widgets import (
+    ICON,
+    STYLE,
+    Choice,
+    Floating,
+    Region,
+    Wave,
+    button,
+    field,
+    frame,
+    label,
+    layout,
+    row,
+)
 
 APP_VERSION = "1.0.0"
 
@@ -39,6 +75,7 @@ class App(QMainWindow):
         self.recording = self.work = self.selected = None
         self.region = self.tray = self.keys = None
         self.quitting = False
+        self.desktop = desktop
         self.player = QMediaPlayer(self)
         self.output = QAudioOutput(self)
         self.player.setAudioOutput(self.output)
@@ -173,6 +210,8 @@ class App(QMainWindow):
         self.live.setChecked(False)
         self.live.setToolTip("Envía audio a AssemblyAI durante la grabación. Consume saldo.")
         box.addLayout(row(self.system, None, self.live))
+        self.device_help = label("", "warning", True)
+        box.addWidget(self.device_help)
         self.privacy = label("", "muted", True)
         self.live.toggled.connect(self.update_privacy)
         self.update_privacy()
@@ -298,10 +337,24 @@ class App(QMainWindow):
         self.mic.clear()
         self.mic.addItem("Micrófono predeterminado", "")
         try:
-            for name in capture.microphones():
+            names, output = capture.devices()
+            for name in names:
                 self.mic.addItem(name, name)
         except (RuntimeError, ImportError, OSError) as exc:
-            self.notice(f"No se han podido consultar los micrófonos. {exc}", True)
+            names, output = [], False
+            self.notice(f"No se pudieron consultar los dispositivos de audio. {exc}", True)
+        self.ready_text = "LISTO PARA GRABAR" if names or output else "SIN DISPOSITIVOS DE AUDIO"
+        self.state.setText(self.ready_text)
+        help_text = ""
+        if not names and not output:
+            help_text = ("Conecta un micrófono o una salida de sonido y pulsa Actualizar. "
+                         "También puedes importar y transcribir un archivo.")
+        elif not names:
+            help_text = "Sin micrófono. Puedes grabar el audio del sistema."
+        elif not output:
+            help_text = "Sin salida de sonido. Puedes grabar el micrófono."
+        self.device_help.setText(help_text)
+        self.device_help.setVisible(bool(help_text))
         if selected and self.mic.findData(selected) < 0:
             self.mic.addItem(f"No disponible · {selected}", selected)
         self.mic.addItem("Sin micrófono", None)
@@ -580,7 +633,7 @@ class App(QMainWindow):
         self.shortcut.show()
         for widget in [self.mic, self.system, self.name, self.live, self.refresh]:
             widget.setEnabled(True)
-        self.state.setText("LISTO PARA GRABAR")
+        self.state.setText(self.ready_text)
         self.timer.setText("00:00")
         self.caption.hide()
         self.update_privacy()
@@ -692,11 +745,11 @@ class App(QMainWindow):
         key = self.get_key()
         if not key:
             return
-        if not meeting.data.get("job"):
-            if QMessageBox.question(self, "Confirmar transcripción",
+        if not meeting.data.get("job") and QMessageBox.question(
+                self, "Confirmar transcripción",
                 "Se enviará el audio a AssemblyAI y se consumirá saldo. ¿Continuar?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
-                return
+            return
         speakers = self.settings.get("speakers", True)
         model = self.settings.get("model", speech.BEST)
         work = jobs.transcription(meeting, key, model, speakers)
@@ -870,12 +923,14 @@ class App(QMainWindow):
             self.tray.hide()
         self.floating.close()
         event.accept()
-        if self.keys:
-            QApplication.quit()
+        if self.desktop:
+            # Leave the event loop after accepting this close. quit() can send
+            # another close event while the window is still being destroyed.
+            QApplication.exit(0)
 
 
 def main():
-    qt = QApplication(sys.argv)
+    qt = QApplication.instance() or QApplication(sys.argv)
     qt.setApplicationName("Memois")
     qt.setApplicationVersion(APP_VERSION)
     qt.setStyle("Fusion")
@@ -886,18 +941,39 @@ def main():
         home.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(home / ".running.lock"))
         lock.setStaleLockTime(0)
-        if not lock.tryLock():
+        if not lock.tryLock(0):
+            pid, _, _ = lock.getLockInfo()
+            if pid:
+                # A second launch only wakes our window. Never receive files or commands.
+                client = QLocalSocket()
+                client.connectToServer(f"Memois-{pid}", QLocalSocket.WriteOnly)
+                if client.waitForConnected(800):
+                    return 0
             QMessageBox.information(None, "Memois", "Memois ya está abierto o la carpeta de datos está bloqueada. Revisa la bandeja del sistema.")
             return 1
         window = App(home)
-    except (OSError, ValueError, KeyError) as error:
+        server = QLocalServer(window)
+        server.setSocketOptions(QLocalServer.UserAccessOption)
+
+        def activate():
+            while server.hasPendingConnections():
+                server.nextPendingConnection().deleteLater()
+            window.restore()
+
+        server.newConnection.connect(activate)
+        server.listen(f"Memois-{os.getpid()}")
+    except (OSError, ValueError, TypeError, KeyError) as error:
         QMessageBox.critical(None, "Memois", f"No se han podido abrir los datos locales. {error}")
         return 1
     if "--background" not in sys.argv or not window.tray:
         window.show()
     if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
         window.import_audio(sys.argv[1])
-    return qt.exec()
+    try:
+        return qt.exec()
+    finally:
+        server.close()
+        lock.unlock()
 
 
 if __name__ == "__main__":

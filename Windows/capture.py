@@ -7,6 +7,7 @@ import audioop
 import collections
 import threading
 import time
+from contextlib import suppress
 
 RATE = 16000
 BLOCK_SECONDS = 0.1
@@ -34,11 +35,12 @@ def _input_devices(pa, pyaudio):
             yield info
 
 
-def microphones():
+def devices():
     pyaudio = _pyaudio()
     pa = pyaudio.PyAudio()
     try:
-        return [d["name"] for d in _input_devices(pa, pyaudio)]
+        names = [d["name"] for d in _input_devices(pa, pyaudio)]
+        return names, _wasapi(pa, pyaudio)["defaultOutputDevice"] >= 0
     finally:
         pa.terminate()
 
@@ -141,14 +143,11 @@ def _find_microphone(pa, pyaudio, name):
 
 
 def _close(source):
-    try:
+    # Even if the USB device vanished, give PortAudio a chance to release it.
+    with suppress(OSError, RuntimeError, ValueError):
         source.stream.stop_stream()
-    except Exception:
-        pass
-    try:
+    with suppress(OSError, RuntimeError, ValueError):
         source.stream.close()
-    except Exception:
-        pass
 
 
 def run(microphone, system, stop, on_block, warn):
@@ -163,7 +162,7 @@ def run(microphone, system, stop, on_block, warn):
             try:
                 mic = _open(pa, pyaudio, "micrófono",
                             _find_microphone(pa, pyaudio, microphone))
-            except Exception as exc:
+            except (OSError, RuntimeError, ValueError, LookupError) as exc:
                 failures.append(f"micrófono: {exc}")
         if system:
             try:
@@ -171,7 +170,7 @@ def run(microphone, system, stop, on_block, warn):
                     raise RuntimeError("no hay salida de audio predeterminada")
                 sys_src = _open(pa, pyaudio, "audio del sistema",
                                 pa.get_default_wasapi_loopback())
-            except Exception as exc:
+            except (OSError, RuntimeError, ValueError, LookupError) as exc:
                 failures.append(f"audio del sistema: {exc}")
         if mic is None and sys_src is None:
             raise RuntimeError("No se pudo abrir ninguna fuente de audio ("

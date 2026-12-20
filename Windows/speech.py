@@ -133,7 +133,7 @@ class Live:
                 ended.wait(3)
             ended.set()
             reader.join(1)
-        except Exception:
+        except (OSError, ValueError, RuntimeError, TypeError, AttributeError, websocket.WebSocketException):
             # WebSocket exceptions may contain headers or credential-bearing URLs.
             if not self.stop.is_set():
                 self.warn("No hay subtítulos. Comprueba la red y la clave. El audio sigue en el PC.")

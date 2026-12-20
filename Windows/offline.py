@@ -1,12 +1,11 @@
 """Bundled Spanish recognizer. Qt decodes locally, including on PCs without speakers."""
 import json
-from pathlib import Path
 import sys
-
-from PySide6.QtCore import QEventLoop, QTimer, QUrl
-from PySide6.QtMultimedia import QAudioDecoder, QAudioFormat
+from pathlib import Path
 
 from library import RATE
+from PySide6.QtCore import QEventLoop, QTimer, QUrl
+from PySide6.QtMultimedia import QAudioDecoder, QAudioFormat
 
 MODEL = "vosk-model-small-es-0.42"
 MODE = "local"
@@ -14,7 +13,7 @@ MODEL_DIR = Path(__file__).parent / ("" if getattr(sys, "frozen", False) else "b
 
 
 def recognizer():
-    from vosk import Model, KaldiRecognizer, SetLogLevel
+    from vosk import KaldiRecognizer, Model, SetLogLevel
     if not (MODEL_DIR / "am" / "final.mdl").is_file():
         raise RuntimeError("Falta el modelo de español. Extrae de nuevo el ZIP completo de Memois.")
     SetLogLevel(-1)
@@ -64,7 +63,7 @@ def transcribe(path, stop):
             if rec.AcceptWaveform(raw):
                 append(rec.Result())
             timeout.start(30000)
-        except Exception:
+        except Exception:  # noqa: BLE001 - Vosk raises plain Exception on recognition failure
             fail()
 
     decoder.bufferReady.connect(read)

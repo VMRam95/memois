@@ -4,8 +4,8 @@ See LICENSE-BlaBlaBla for the original copyright and terms.
 """
 import base64
 import ctypes as c
-from ctypes import wintypes as w
 import sys
+from ctypes import wintypes as w
 
 from PySide6.QtCore import QAbstractNativeEventFilter, Qt, QTimer
 from PySide6.QtGui import QKeySequence

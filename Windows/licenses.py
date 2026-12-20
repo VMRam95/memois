@@ -1,9 +1,9 @@
 """Collect original notices in the portable distribution, alongside the DLLs."""
 import importlib.metadata
-from pathlib import Path
 import shutil
 import sys
 import urllib.request
+from pathlib import Path
 
 TEXTS = {
     "LGPL-3.0.txt": "https://raw.githubusercontent.com/qt/qtbase/v6.10.0/LICENSES/LGPL-3.0-only.txt",

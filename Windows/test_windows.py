@@ -2,28 +2,29 @@
 import io
 import json
 import os
-from pathlib import Path
+import sys
 import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch, Mock
 import wave
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QApplication, QMessageBox
-
-from app import App, STYLE
 import capture
-from dialogs import Settings
 import jobs
-from library import Chunks, Meeting, RATE, clock, load_meetings
 import native
 import speech
-from test_capture import tone, fake_module, MIC, LOOP
+from app import STYLE, App, main
+from dialogs import Settings
+from library import RATE, Chunks, Meeting, clock, load_meetings
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QKeySequence, QPixmap
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox
+from test_capture import LOOP, MIC, fake_module, tone
 
 QT = QApplication.instance() or QApplication([])
 QT.setStyle("Fusion")
@@ -68,9 +69,8 @@ class Storage(unittest.TestCase):
         chunks = Chunks(meeting.folder)
         chunks.write(tone(RATE, 1, 1))
         chunks.close()
-        with patch("library.save_json", side_effect=OSError("disk full")):
-            with self.assertRaises(OSError):
-                meeting.finalize()
+        with patch("library.save_json", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            meeting.finalize()
         self.assertTrue(meeting.chunks())
         self.assertEqual(meeting.data["seconds"], 0)
         self.assertEqual(load_meetings(self.root)[0][0].data["seconds"], 1)
@@ -106,8 +106,8 @@ class Storage(unittest.TestCase):
 
     def test_search_duration_transcript_timestamp_and_speaker(self):
         item = Meeting.create(self.root, "Reunión de producto")
-        item.update(seconds=3723, turns=[dict(speaker="A", text="Revisar el catálogo",
-                                            start=200)], speakers={"A": "María"}, processed=True)
+        turn = {"speaker": "A", "text": "Revisar el catálogo", "start": 200}
+        item.update(seconds=3723, turns=[turn], speakers={"A": "María"}, processed=True)
         for word in ("REUNIÓN", "catálogo", item.date[:10], "1:02:03", "maría", "procesada", "Transcrita"):
             self.assertTrue(item.matches(word), word)
         self.assertFalse(item.matches("inventario"))
@@ -228,12 +228,46 @@ class Services(unittest.TestCase):
                 native.combination(QKeySequence(value))
 
 
+class Startup(unittest.TestCase):
+    def test_launch_restore_close_and_reopen(self):
+        # Exercise main and the real file lock with an isolated, offscreen desktop.
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.dict(os.environ, LOCALAPPDATA=folder), patch.object(sys, "argv", ["Memois"]), \
+                patch("capture.devices", return_value=([], False)), patch.object(App, "register_keys"), \
+                patch("app.QSystemTrayIcon.isSystemTrayAvailable", return_value=False), \
+                patch.object(QMessageBox, "information") as info:
+            lock = Path(folder) / "Memois" / ".running.lock"
+            observed = []
+
+            def reopen():
+                window = next(w for w in QT.topLevelWidgets() if isinstance(w, App) and w.isVisible())
+                observed.append(lock.is_file())
+                window.hide()
+                observed.append(main())
+                wait(window.isVisible, 2)
+                observed.append(window.close())
+
+            for _ in range(2):
+                timer = QTimer()
+                timer.setSingleShot(True)
+                timer.timeout.connect(lambda: QT.exit(3))
+                timer.start(5000)
+                QTimer.singleShot(0, reopen)
+                try:
+                    self.assertEqual(main(), 0)
+                finally:
+                    timer.stop()
+                self.assertFalse(lock.exists())
+            self.assertEqual(observed, [True, 0, True] * 2)
+            info.assert_not_called()
+
+
 class Desktop(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.demo = Path(__file__).with_name("Prueba de Memois.mp3").resolve()
-        with patch("capture.microphones", return_value=[MIC["name"]]):
+        with patch("capture.devices", return_value=([MIC["name"]], True)):
             self.window = App(self.root, desktop=False)
         self.window.show()
         QT.processEvents()
@@ -249,6 +283,22 @@ class Desktop(unittest.TestCase):
         self.window.deleteLater()
         QT.processEvents()
         self.temp.cleanup()
+
+    def test_no_devices_import_and_refresh(self):
+        w = self.window
+        with patch("capture.devices", return_value=([], False)):
+            w.refresh.click()
+        self.assertIn("SIN DISPOSITIVOS", w.state.text())
+        self.assertIn("Actualizar", w.device_help.text())
+        self.assertTrue(w.import_button.isEnabled())
+        with patch("capture.devices", return_value=([], True)):
+            w.refresh.click()
+        self.assertIn("LISTO", w.state.text())
+        self.assertIn("micrófono", w.device_help.text())
+        with patch("capture.devices", return_value=([MIC["name"]], True)):
+            w.refresh.click()
+        self.assertTrue(w.device_help.isHidden())
+        self.assertEqual(w.mic.findData(MIC["name"]), 1)
 
     def test_device_failure_visible_without_empty_meetings(self):
         w = self.window
@@ -286,7 +336,16 @@ class Desktop(unittest.TestCase):
             wait(lambda: w.floating.isVisible())
             self.assertTrue(all(m.value() > 0 for m in w.meters))
             self.assertFalse(w.list.isEnabled())
-            w.floating.timer.setFocus()
+            # Select part of our own offscreen Qt window, never a real desktop.
+            screen = Mock()
+            screen.geometry.return_value = w.rect()
+            screen.grabWindow.return_value = w.grab()
+            with patch("app.QApplication.screenAt", return_value=screen):
+                w.photo.click()
+            QTest.mousePress(w.region, Qt.LeftButton, pos=QPoint(10, 10))
+            QTest.mouseMove(w.region, QPoint(110, 60))
+            QTest.mouseRelease(w.region, Qt.LeftButton, pos=QPoint(110, 60))
+            self.assertIsNone(w.region)
             w.stop()
             wait(lambda: not w.recording)
         self.assertFalse(w.floating.isVisible())
@@ -295,6 +354,40 @@ class Desktop(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].name, "Una reunión")
         self.assertGreater(items[0].data["seconds"], 0)
+        shot, = items[0].data["screens"]
+        self.assertGreater(shot["at"], 0)
+        image = QPixmap(str(items[0].folder / shot["file"]))
+        self.assertEqual(image.size(), QSize(101, 51) * w.devicePixelRatioF())
+
+    def test_exit_during_recording_confirms_save_and_closes(self):
+        w = self.window
+        mod, _ = fake_module([MIC, LOOP], LOOP, {MIC["name"]: {}, LOOP["name"]: {}})
+        with patch.object(capture, "_pyaudio", return_value=mod):
+            w.record.click()
+            wait(lambda: w.floating.isVisible())
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+                w.quit_app()
+            self.assertFalse(w.quitting)
+            self.assertTrue(w.isVisible())
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+                w.quit_app()
+            wait(lambda: not w.recording and not w.isVisible())
+        items, errors = load_meetings(w.root)
+        self.assertFalse(errors)
+        self.assertEqual(len(items), 1)
+        self.assertGreater(items[0].data["seconds"], 0)
+
+    def test_tray_is_opt_in_and_explicit_exit_releases_it(self):
+        w = self.window
+        w.tray = Mock()
+        w.save_settings(tray=True)
+        self.assertFalse(w.close())
+        self.assertFalse(w.isVisible())
+        w.tray.hide.assert_not_called()
+        w.restore()
+        self.assertTrue(w.isVisible())
+        w.quit_app()
+        w.tray.hide.assert_called_once()
 
     def test_local_sample_to_search_without_cloud(self):
         w = self.window
@@ -314,6 +407,10 @@ class Desktop(unittest.TestCase):
         self.assertEqual(w.list.count(), 1)
         w.copy.click()
         self.assertIn("calendario", QT.clipboard().text().lower())
+        export = self.root / "reunión de prueba.txt"
+        with patch("app.QFileDialog.getSaveFileName", return_value=(str(export), "")):
+            w.export_text()
+        self.assertEqual(export.read_text(encoding="utf-8"), w.selected.transcript)
         items, errors = load_meetings(w.root)
         self.assertFalse(errors)
         self.assertEqual(items[0].transcript, w.selected.transcript)

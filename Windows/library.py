@@ -1,11 +1,11 @@
 """Per-meeting storage. No index file to rebuild or overwrite after a crash."""
 import json
 import os
-from datetime import datetime
 import re
 import shutil
 import uuid
 import wave
+from datetime import datetime
 
 RATE = 16000
 CHUNK_BYTES = RATE * 2 * 60
@@ -26,7 +26,7 @@ def read_json(path):
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"Archivo no válido: {path.name}")
+        raise TypeError(f"Archivo no válido: {path.name}")
     return data
 
 
@@ -105,11 +105,12 @@ class Meeting:
 
     def matches(self, query):
         duration = clock(self.data["seconds"])
-        status = "transcrita" if self.transcript else "pendiente"
+        transcript = self.transcript
+        status = "transcrita" if transcript else "pendiente"
         if self.data.get("processed"):
             status += " procesada"
-        return query.strip().casefold() in "\n".join(
-            [self.name, self.date, duration, status, self.transcript]).casefold()
+        search = f"{self.name}\n{self.date}\n{duration}\n{status}\n{transcript}"
+        return query.strip().casefold() in search.casefold()
 
     def update(self, **fields):
         new = {**self.data, **fields}

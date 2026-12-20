@@ -1,13 +1,13 @@
 """Blocking work is isolated from the Qt event loop."""
 import os
-from pathlib import Path
 import subprocess
 import threading
-
-from PySide6.QtCore import QThread, Signal
+import wave
+from pathlib import Path
 
 import capture
-from library import Chunks, Meeting, RATE
+from library import RATE, Chunks, Meeting
+from PySide6.QtCore import QThread, Signal
 from speech import Live, transcribe
 
 
@@ -54,8 +54,8 @@ class Recording(QThread):
     def run(self):
         try:
             capture.run(self.microphone, self.system, self.stop, self.block, self.warning.emit)
-        except Exception as error:
-            self.error = str(error)
+        except Exception as error:  # noqa: BLE001 - report all recorder failures across the Qt thread boundary
+            self.error = str(error) or "Se interrumpió la grabación."
         finally:
             if self.live:
                 self.live.stop.set()
@@ -64,7 +64,7 @@ class Recording(QThread):
                     self.chunks.close()
                     self.meeting.finalize()
                     self.saved = True
-                except Exception as error:
+                except (OSError, ValueError, EOFError, wave.Error) as error:
                     self.error = f"No se pudo terminar el audio. Conserva los fragmentos. {error}"
             if self.live and self.live.thread.ident is not None:
                 self.live.thread.join()
@@ -88,7 +88,7 @@ class Work(QThread):
     def run(self):
         try:
             self.result = self.action(self)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - surface any background failure in the GUI
             self.error = str(error) or "No se pudo completar la operación."
 
 
@@ -117,7 +117,7 @@ def ask_agent(tool, folder, prompt):
     try:
         result = subprocess.run(  # noqa: S603 - fixed CLI flags, meeting text goes only to stdin
                                 [exe, *args], input=prompt, text=True, encoding="utf-8",
-                                errors="replace", timeout=300, cwd=folder, capture_output=True,
+                                errors="replace", timeout=300, cwd=folder, capture_output=True, check=False,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"{tool} no respondió en cinco minutos.") from None
