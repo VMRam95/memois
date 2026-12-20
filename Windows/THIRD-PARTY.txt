@@ -6,6 +6,10 @@ global shortcuts. See LICENSE-BlaBlaBla and the original source at
 https://github.com/VMRam95/blablabla/tree/d1430c71076d6ea96c12f31d6d85a2c2dcf8e639/Windows
 
 Python 3.12 is distributed under the PSF license. See Python.txt.
+The Windows build uses the CPython 3.12.16 distribution from
+https://github.com/astral-sh/python-build-standalone/releases/tag/20261215
+with OpenSSL 3.5.10 under the Apache 2.0 license. See Apache-2.0.txt and
+https://github.com/openssl/openssl/tree/openssl-3.5.10
 Python package notices distributed with the wheels are included here.
 
 This distribution uses the unmodified shared libraries of Qt 6.10.0,

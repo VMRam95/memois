@@ -36,6 +36,10 @@ Solo para desarrollar. Desde la raíz en Windows 11 con CPython 3.12 x64 y el la
 .\Windows\build.ps1
 ```
 
-El primer paso prepara el entorno y valida la descarga del modelo. `Windows\run.cmd` ejecuta desde fuentes. La compilación genera `Windows\dist\Memois\Memois.exe`, el ZIP y su suma en `Windows\build`. Los tests usan Qt fuera del escritorio, audio sintético y respuestas simuladas de AssemblyAI. La prueba local en español procesa el MP3 con el modelo real. En Windows se comprueban además DPAPI y el envío de un atajo a la cola del propio proceso. Una prueba de dispositivos físicos requiere una entrada de micrófono y una salida de sonido operativas.
+El primer paso prepara el entorno y valida la descarga del modelo. `Windows\run.cmd` ejecuta desde fuentes.
+
+Para distribuir basta con `Windows\build.ps1`. Usa un entorno separado con [CPython 3.12.16 para Windows x64](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifica el archivo por SHA-256 y copia su pareja de DLL de OpenSSL 3.5.10. Genera `Windows\dist\Memois\Memois.exe`, el ZIP y su suma en `Windows\build`. Para probar el mismo entorno usa `Windows\build\venv-3.12.16\Scripts\python.exe` en el comando de pruebas.
+
+Los tests usan Qt fuera del escritorio, audio sintético y respuestas simuladas de AssemblyAI. La prueba local en español procesa el MP3 con el modelo real. En Windows se comprueban además DPAPI y el envío de un atajo a la cola del propio proceso. Una prueba de dispositivos físicos requiere una entrada de micrófono y una salida de sonido operativas.
 
 Se incluyen los términos del [proyecto](../LICENSE), de [BlaBlaBla](LICENSE-BlaBlaBla) y de las [dependencias](THIRD-PARTY.txt).

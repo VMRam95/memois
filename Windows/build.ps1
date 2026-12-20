@@ -1,6 +1,8 @@
 # Same onedir packaging as VMRam95/blablabla feat/windows-local.
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'setup.ps1')
+. (Join-Path $PSScriptRoot 'setup.ps1') -Release
+& $python -c 'import ssl,sys; print(sys.version, ssl.OPENSSL_VERSION); sys.exit(0 if sys.version_info[:3] == (3,12,16) and ssl.OPENSSL_VERSION_INFO[:3] == (3,5,10) else 1)'
+if ($LASTEXITCODE -ne 0) { throw 'El entorno no coincide con las versiones verificadas de Python y OpenSSL.' }
 & $python -m pip install --disable-pip-version-check 'pyinstaller==6.22.3' 'pillow==12.1.1'
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar PyInstaller.' }
 $root = Split-Path $PSScriptRoot -Parent
@@ -17,6 +19,16 @@ $buildArgs = @(
 )
 & $python -m PyInstaller @buildArgs
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar Memois.' }
+
+# PyInstaller can otherwise resolve a same-named DLL from another program on PATH.
+foreach ($dll in 'libcrypto-3-x64.dll', 'libssl-3-x64.dll') {
+    $source = Join-Path $build "python\DLLs\$dll"
+    $dest = Join-Path $target "_internal\$dll"
+    Copy-Item -LiteralPath $source -Destination $dest -Force
+    if ((Get-FileHash -LiteralPath $dest).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+        throw "El paquete no contiene la copia verificada de $dll"
+    }
+}
 
 $licenses = Join-Path $target 'Licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
