@@ -967,7 +967,7 @@ def main():
         return 1
     if "--background" not in sys.argv or not window.tray:
         window.show()
-    if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
+    if len(sys.argv) == 2 and sys.argv[1].strip() and not sys.argv[1].startswith("-"):
         window.import_audio(sys.argv[1])
     try:
         return qt.exec()

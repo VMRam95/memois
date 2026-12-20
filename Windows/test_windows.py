@@ -235,6 +235,7 @@ class Startup(unittest.TestCase):
                 patch.dict(os.environ, LOCALAPPDATA=folder), patch.object(sys, "argv", ["Memois"]), \
                 patch("capture.devices", return_value=([], False)), patch.object(App, "register_keys"), \
                 patch("app.QSystemTrayIcon.isSystemTrayAvailable", return_value=False), \
+                patch("app.QFileDialog.getOpenFileName", return_value=("", "")) as choose_file, \
                 patch.object(QMessageBox, "information") as info:
             lock = Path(folder) / "Memois" / ".running.lock"
             observed = []
@@ -247,7 +248,8 @@ class Startup(unittest.TestCase):
                 wait(window.isVisible, 2)
                 observed.append(window.close())
 
-            for _ in range(2):
+            for arguments in ([], [""]):
+                sys.argv[1:] = arguments
                 timer = QTimer()
                 timer.setSingleShot(True)
                 timer.timeout.connect(lambda: QT.exit(3))
@@ -260,6 +262,7 @@ class Startup(unittest.TestCase):
                 self.assertFalse(lock.exists())
             self.assertEqual(observed, [True, 0, True] * 2)
             info.assert_not_called()
+            choose_file.assert_not_called()
 
 
 class Desktop(unittest.TestCase):
