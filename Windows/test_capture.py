@@ -41,7 +41,7 @@ class FakeStream:
         self.active = False
 
     def close(self):
-        self.closed = self.active = False
+        self.active = False
         self.closed = True
 
 
@@ -209,6 +209,23 @@ class CaptureTests(unittest.TestCase):
         block, dropped = src.take()
         self.assertEqual(len(block), capture.BLOCK_BYTES)
         self.assertEqual(dropped, capture.BLOCK_BYTES * 6)
+
+    def test_stop_preserves_tail_and_closes(self):
+        mod, streams = fake_module([MIC], None, {MIC["name"]: {}})
+        stop = threading.Event()
+        frames = []
+
+        def stop_in_wait(seconds):
+            streams[0].callback(tone(48000, 1, .1), 0, None, 0)
+            stop.set()
+            return True
+
+        with mock.patch.object(capture, "_pyaudio", return_value=mod), \
+                mock.patch.object(stop, "wait", side_effect=stop_in_wait), \
+                mock.patch.object(capture.time, "monotonic", side_effect=[0, 0, 0, .1, .1, .1, .1]):
+            capture.run("", False, stop, lambda p, *_: frames.append(p), self.fail)
+        self.assertEqual(len(b"".join(frames)), capture.BLOCK_BYTES)
+        self.assertTrue(streams[0].closed)
 
     def test_resample_and_downmix_keep_duration(self):
         src = capture._Source("audio del sistema", LOOP, types.SimpleNamespace())

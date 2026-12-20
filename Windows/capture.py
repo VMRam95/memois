@@ -51,7 +51,8 @@ class _Source:
         self.info = info
         self.rate = int(info["defaultSampleRate"])
         self.channels = max(1, int(info["maxInputChannels"]))
-        self.pending = collections.deque()
+        # At 10 ms per callback, cap memory when a disk write stalls.
+        self.pending = collections.deque(maxlen=100)
         self.lock = threading.Lock()
         self.buf = bytearray()
         self.state = None
@@ -63,9 +64,9 @@ class _Source:
 
     def callback(self, data, frames, time_info, status):
         with self.lock:
-            self.pending.append(data)
-            if status & self.flag_overflow:
+            if len(self.pending) == self.pending.maxlen or status & self.flag_overflow:
                 self.overflows += 1
+            self.pending.append(data)
         return (None, self.continue_)
 
     def convert(self, raw):
@@ -77,7 +78,7 @@ class _Source:
 
     def drain(self):
         with self.lock:
-            chunks, self.pending = self.pending, collections.deque()
+            chunks, self.pending = self.pending, collections.deque(maxlen=self.pending.maxlen)
             overflows, self.overflows = self.overflows, 0
         if chunks:
             self.last_data = time.monotonic()
@@ -118,7 +119,12 @@ def _open(pa, pyaudio, label, info):
         format=pyaudio.paInt16, channels=source.channels, rate=source.rate,
         input=True, input_device_index=info["index"],
         frames_per_buffer=max(1, source.rate // 100),
-        stream_callback=source.callback)
+        stream_callback=source.callback, start=False)
+    try:
+        source.stream.start_stream()
+    except Exception:
+        _close(source)
+        raise
     return source
 
 
@@ -172,16 +178,13 @@ def run(microphone, system, stop, on_block, warn):
                                + "; ".join(failures) + ").")
         for failure in failures:
             warn(f"Grabando sin {failure}")
-        for source in (mic, sys_src):
-            if source:
-                source.last_data = time.monotonic()
-                source.stream.start_stream()
-
-        deadline = time.monotonic() + BLOCK_SECONDS * LEAD_BLOCKS
+        started = time.monotonic()
+        deadline = started + BLOCK_SECONDS * LEAD_BLOCKS
+        written = 0
         while not stop.is_set():
             wait = deadline - time.monotonic()
-            if wait > 0 and stop.wait(wait):
-                break
+            stopping = wait > 0 and stop.wait(wait)
+            end = time.monotonic() if stopping else None
             deadline += BLOCK_SECONDS
             if time.monotonic() - deadline > 1.0:  # caller blocked us: resync
                 deadline = time.monotonic() + BLOCK_SECONDS
@@ -191,9 +194,14 @@ def run(microphone, system, stop, on_block, warn):
                     continue
                 if source.drain():
                     warn(f"Se han perdido muestras del {source.label}.")
-                dead = not source.stream.is_active() or (
-                    source is mic
-                    and time.monotonic() - source.last_data > MIC_STALL_SECONDS)
+                if stopping:
+                    continue
+                try:
+                    dead = not source.stream.is_active() or (
+                        source is mic
+                        and time.monotonic() - source.last_data > MIC_STALL_SECONDS)
+                except OSError:
+                    dead = True
                 if dead:
                     _close(source)
                     if source is mic:
@@ -212,12 +220,25 @@ def run(microphone, system, stop, on_block, warn):
                     warn(f"Se han descartado {dropped // 2 * 1000 // RATE} ms "
                          f"de retraso del {source.label}.")
                 blocks[source.label] = block
+            if stopping:
+                # The jitter cushion contains the last syllable. Drain what
+                # arrived before Stop without waiting for any more callbacks.
+                remaining = min(int((end - started) * RATE) * 2 - written,
+                                MAX_BACKLOG_BLOCKS * BLOCK_BYTES)
+                while remaining > 0 and any(s and s.buf for s in (mic, sys_src)):
+                    count = min(remaining, BLOCK_BYTES)
+                    a = mic.take()[0][:count] if mic else bytes(count)
+                    b = sys_src.take()[0][:count] if sys_src else bytes(count)
+                    on_block(audioop.add(a, b, 2), _level(a), _level(b))
+                    remaining -= count
+                break
             mic_block = blocks.get("micrófono")
             sys_block = blocks.get("audio del sistema")
             if mic_block and sys_block:
                 mixed = audioop.add(mic_block, sys_block, 2)
             else:
                 mixed = mic_block or sys_block
+            written += len(mixed)
             on_block(mixed,
                      _level(mic_block) if mic_block else 0.0,
                      _level(sys_block) if sys_block else 0.0)
