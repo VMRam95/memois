@@ -1,11 +1,12 @@
 """Memois Qt controls. Palette from MainWindowView.swift and BlaBlaBla Windows."""
+import audioop
 import sys
 from collections import deque
 from pathlib import Path
 
-from library import clock
-from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtCore import QRect, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtMultimedia import QAudioDecoder, QAudioFormat
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -13,9 +14,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QRubberBand,
     QSizePolicy,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -78,6 +81,16 @@ QSlider::sub-page:horizontal { background:#54e2ef; }
 QSlider::handle:horizontal { background:#84f7ff; width:15px; margin:-5px 0; border-radius:7px; }
 QPushButton:focus, QComboBox:focus, QLineEdit:focus, QTextBrowser:focus, QPlainTextEdit:focus,
 QListWidget:focus, QCheckBox:focus, QSlider:focus, QKeySequenceEdit:focus { border:1px solid #f5ce66; }
+QTabWidget::pane { border: none; background:#121214; }
+QTabBar::tab { background:#212127; color:#c6c6d0; padding:9px 13px; border-bottom:2px solid #33333b; }
+QTabBar::tab:selected { background:#203539; color:#82f4fa; border-color:#54e2ef; }
+QTabBar:focus::tab:selected { border-color:#f5ce66; }
+QTabBar::tab:hover { color:#ffffff; }
+QFrame#panel {background:#151519; border: 1px solid #367480; border-radius: 12px;}
+QFrame#panel QPushButton {font-size:13px; padding:5px 8px; min-height:19px;}
+QFrame#panel QLabel[role=level] {font-size:12px; color:#9be7e9; font-weight:600;}
+QFrame#panel QLabel[role=recordTime] {font-size:16px; font-weight:650; color:#ff809c;}
+QFrame#panel QLabel[role=warning] {font-size:13px;}
 QToolTip { color: #eeeef2; background: #28282f; border: 1px solid #5a5a68; padding: 5px; }
 """
 
@@ -168,30 +181,108 @@ class Wave(QWidget):
         p.end()
 
 
-class Floating(QWidget):
-    def __init__(self, stop, screenshot, restore):
-        super().__init__(None, Qt.Tool | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setObjectName("page")
-        self.setWindowTitle("Memois · Grabando")
-        self.timer = label("00:00", "section")
-        self.wave = Wave()
-        self.wave.setFixedWidth(84)
-        self.caption = label("", "", True)
-        self.caption.setVisible(False)
-        self.setFixedWidth(440)
-        box = layout(self, pad=12, gap=6)
-        box.addLayout(row(button("Memois", restore, "link"), self.timer, self.wave,
-                          button("Foto", screenshot), button("Parar", stop, "record")))
-        box.addWidget(self.caption)
+def level_bar(source, color):
+    meter = QProgressBar()
+    meter.setTextVisible(False)
+    meter.setAccessibleName("Nivel de " + source)
+    meter.setFixedHeight(6)
+    meter.setMinimumWidth(30)
+    meter.setStyleSheet("QProgressBar {background:#3a3b46;border-radius:3px;}"
+                        "QProgressBar::chunk {background:" + color + ";border-radius:3px;}")
+    meter.setValue(0)
+    return meter
+
+
+class Playback(QSlider):
+    """Seekable audio envelope. Decoding is asynchronous and memory stays bounded."""
+    def __init__(self):
+        super().__init__(Qt.Horizontal)
+        self.setMinimumHeight(44)
+        self.setToolTip("Haz clic en la onda o arrastra para desplazarte")
+        self.setCursor(Qt.PointingHandCursor)
+        self.peaks = []
+        self.decoder = QAudioDecoder(self)
+        fmt = QAudioFormat()
+        fmt.setSampleRate(16000)
+        fmt.setChannelCount(1)
+        fmt.setSampleFormat(QAudioFormat.Int16)
+        self.decoder.setAudioFormat(fmt)
+        self.decoder.bufferReady.connect(self.read_buffer)
+        self.decoder.finished.connect(self.decoded)
+        self.source = None
+
+    def load(self, path=None):
+        if self.source == path:
+            return
+        self.decoder.stop()
+        self.source = path
+        self.peaks.clear()
+        self.block = 1280  # 40 ms of mono PCM at 16 kHz
+        self.tail = b""
+        self.update()
+        if path:
+            self.decoder.setSource(QUrl.fromLocalFile(str(path)))
+            self.decoder.start()
+
+    def read_buffer(self):
+        buffer = self.decoder.read()
+        if not buffer.isValid() or not self.source:
+            return
+        raw = self.tail + bytes(buffer.constData())
+        start = 0
+        while len(raw) - start >= self.block:
+            self.peaks.append(audioop.max(raw[start:start + self.block], 2))
+            start += self.block
+            if len(self.peaks) >= 2048:
+                self.peaks = [max(a, b) for a, b in zip(self.peaks[::2], self.peaks[1::2])]
+                self.block *= 2
+        self.tail = raw[start:]
+
+    def decoded(self):
+        if self.tail:
+            self.peaks.append(audioop.max(self.tail, 2))
+            self.tail = b""
+        self.update()
+
+    def paintEvent(self, event):
+        if not self.peaks or self.decoder.isDecoding():
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        center = self.height() // 2
+        bars = max(1, self.width() // 4)
+        scale = len(self.peaks) / bars
+        peak = max(max(self.peaks), 1)
+        split = self.width() * self.value() / max(self.maximum(), 1)
+        for bar in range(bars):
+            a, b = int(bar * scale), int((bar + 1) * scale)
+            level = max(self.peaks[a:max(a + 1, b)]) / peak
+            height = max(1, round(level ** 0.6 * (center - 3)))
+            x = bar * 4 + 1
+            color = CYAN if x <= split else "#73747f"
+            painter.fillRect(x, center - height, 2, 2 * height, QColor(color))
+        painter.fillRect(min(self.width() - 2, round(split)), 0, 2, self.height(), QColor(CYAN))
+        if self.hasFocus():
+            painter.setPen(QColor(GOLD))
+            painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        painter.end()
+
+    def seek(self, event):
+        self.setValue(round(self.maximum() * event.position().x() / max(self.width() - 1, 1)))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self.windowHandle().startSystemMove()
+            self.setSliderDown(True)
+            self.seek(event)
 
-    def update_level(self, seconds, level):
-        self.timer.setText(clock(seconds))
-        self.wave.push(level)
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self.seek(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.isSliderDown() and event.button() == Qt.LeftButton:
+            self.seek(event)
+            self.setSliderDown(False)
 
 
 class Region(QDialog):

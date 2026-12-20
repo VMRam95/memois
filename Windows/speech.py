@@ -78,6 +78,9 @@ class Live:
         self.key = key
         self.caption = caption
         self.warn = warn
+        self.status = "Conectando…"
+        self.language = ""
+        self.bytes_sent = 0
         self.audio = queue.Queue(maxsize=180)
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.run, daemon=True)
@@ -99,6 +102,7 @@ class Live:
                                                      "AssemblyAI-Version": "2025-05-12"})
             if json.loads(ws.recv()).get("type") != "Begin":
                 raise RuntimeError()
+            self.status = "En directo"
             ws.settimeout(0.5)
             ended = threading.Event()
 
@@ -110,6 +114,7 @@ class Live:
                         except websocket.WebSocketTimeoutException:
                             continue
                         if message["type"] == "Turn" and message.get("transcript"):
+                            self.language = (message.get("language_code") or self.language).upper()[:12]
                             self.caption(message["turn_order"], message["transcript"])
                         if message["type"] in ("Error", "Termination"):
                             break
@@ -122,7 +127,9 @@ class Live:
             reader.start()
             while not ended.is_set():
                 try:
-                    ws.send_binary(self.audio.get(timeout=0.1))
+                    pcm = self.audio.get(timeout=0.1)
+                    ws.send_binary(pcm)
+                    self.bytes_sent += len(pcm)
                 except queue.Empty:
                     if self.stop.is_set():
                         break
@@ -138,6 +145,7 @@ class Live:
             if not self.stop.is_set():
                 self.warn("No hay subtítulos. Comprueba la red y la clave. El audio sigue en el PC.")
         finally:
+            self.status = "Detenidos" if self.stop.is_set() else "Sin conexión"
             self.stop.set()
             if ws:
                 ws.close(timeout=1)

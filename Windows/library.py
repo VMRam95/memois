@@ -30,6 +30,18 @@ def read_json(path):
     return data
 
 
+def wav_seconds(path):
+    with wave.open(str(path), "rb") as wav:
+        frames = wav.getnframes()
+        width = wav.getsampwidth() * wav.getnchannels()
+        if not frames or not wav.getframerate():
+            raise ValueError("El archivo WAV no contiene audio.")
+        wav.setpos(frames - 1)
+        if len(wav.readframes(1)) != width:
+            raise ValueError("El archivo WAV está incompleto.")
+        return frames / wav.getframerate()
+
+
 def clock(seconds):
     m, s = divmod(int(seconds), 60)
     return f"{m // 60}:{m % 60:02}:{s:02}" if m >= 60 else f"{m:02}:{s:02}"
@@ -60,10 +72,7 @@ class Meeting:
         seconds = 0
         if ext == ".wav":
             try:
-                with wave.open(str(path), "rb") as wav:
-                    seconds = wav.getnframes() / wav.getframerate()
-                if not seconds:
-                    raise ValueError("El archivo WAV no contiene audio.")
+                seconds = wav_seconds(path)
             except (wave.Error, EOFError):
                 raise ValueError("No se pudo leer el archivo WAV como audio PCM.") from None
         meeting = cls.create(root, path.stem, ext)
@@ -105,7 +114,7 @@ class Meeting:
 
     def matches(self, query):
         duration = clock(self.data["seconds"])
-        transcript = self.transcript
+        transcript = self.transcript or self.data.get("live_text", "")
         status = "transcrita" if transcript else "pendiente"
         if self.data.get("processed"):
             status += " procesada"
@@ -117,28 +126,74 @@ class Meeting:
         save_json(self.folder / "meeting.json", new)
         self.data = new
 
+    def shot(self, index):
+        # Never interpret a path from imported metadata or a transcript.
+        return self.folder / f"captura-{index:04}.png"
+
     def chunks(self):
-        return sorted(self.folder.glob("part-??????.pcm"))
+        return sorted(p for p in self.folder.glob("part-??????.pcm")
+                      if re.fullmatch(r"part-[0-9]{6}\.pcm", p.name) and not p.is_symlink() and p.is_file())
 
     def finalize(self):
         """Keep every chunk until both the WAV and its metadata are committed."""
         parts = self.chunks()
-        if not self.audio.exists():
+        if self.data["extension"] != ".wav" or self.audio.is_symlink():
+            raise ValueError("No se pueden combinar estos fragmentos.")
+        rebuild = not self.audio.exists()
+        if not rebuild:
+            try:
+                wav_seconds(self.audio)
+            except (wave.Error, EOFError, ValueError):
+                rebuild = True
+        if rebuild:
             if not any(part.stat().st_size >= 2 for part in parts):
                 raise ValueError("No llegó audio. Revisa las fuentes de grabación.")
             partial = self.folder / "audio.partial"
+            if partial.is_symlink():
+                raise ValueError("El archivo provisional está enlazado.")
             with wave.open(str(partial), "wb") as wav:
                 wav.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
                 for part in parts:
                     with part.open("rb") as src:
                         while block := src.read(65536):
                             wav.writeframesraw(block[:len(block) // 2 * 2])
+            wav_seconds(partial)
+            if self.audio.exists():
+                self.audio.rename(self.folder / f"audio-previo-{uuid.uuid4().hex}.wav")
             partial.replace(self.audio)
-        with wave.open(str(self.audio), "rb") as wav:
-            seconds = wav.getnframes() / RATE
-        self.update(seconds=seconds)
+        self.update(seconds=wav_seconds(self.audio))
         for part in parts:
             part.unlink()
+
+
+def from_folder(folder):
+    """Recover orphaned audio from an interrupted session without discarding damaged metadata."""
+    metadata = folder / "meeting.json"
+    if metadata.is_symlink():
+        raise ValueError("Los datos de la reunión están enlazados.")
+    try:
+        data = read_json(metadata)
+        if data.get("extension") not in EXTENSIONS or not isinstance(data.get("name"), str):
+            raise ValueError("Faltan datos de la grabación.")
+        return Meeting(folder, data)
+    except (ValueError, TypeError):
+        files = [folder / ("audio" + ext) for ext in EXTENSIONS]
+        files = [p for p in files if p.is_file() and not p.is_symlink() and p.stat().st_size]
+        meeting = Meeting(folder, {})
+        parts = meeting.chunks()
+        if parts and not any(p.stat().st_size >= 2 for p in parts):
+            raise
+        if len(files) > 1 or (not files and not parts):
+            raise
+        path = parts[0] if parts else files[0]
+        ext = ".wav" if parts else path.suffix
+        seconds = wav_seconds(path) if not parts and ext == ".wav" else 0
+        when = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+        if metadata.exists():
+            shutil.copyfile(metadata, folder / f"meeting-previo-{uuid.uuid4().hex}.json")
+        meeting.update(name=when.strftime("Recuperada del %d/%m · %H:%M"), created=when.isoformat(),
+                       extension=ext, seconds=seconds, recovered=True)
+        return meeting
 
 
 def load_meetings(root):
@@ -148,19 +203,20 @@ def load_meetings(root):
         if not re.fullmatch("[0-9a-f]{32}", folder.name) or not folder.is_dir() or folder.is_symlink() or folder.is_junction():
             continue
         try:
-            data = read_json(folder / "meeting.json")
-            if data.get("extension") not in EXTENSIONS or not isinstance(data.get("name"), str):
-                raise ValueError("Faltan datos de la grabación.")
-            meeting = Meeting(folder, data)
+            meeting = from_folder(folder)
             if meeting.chunks():
                 meeting.finalize()
                 meeting.update(recovered=True)
-            if not meeting.audio.is_file():
+            if not meeting.audio.is_file() or meeting.audio.is_symlink():
                 raise ValueError("No hay audio guardado.")
             # Validate fields used by the list before exposing this item.
             meeting.matches("")
+            for shot in meeting.data.get("screens", []):
+                clock(shot["at"])
+            for turn in meeting.data.get("turns", []):
+                int(turn["start"])
             meetings.append(meeting)
-        except (OSError, EOFError, KeyError, TypeError, ValueError, AttributeError, wave.Error) as error:
+        except (OSError, EOFError, KeyError, TypeError, ValueError, OverflowError, AttributeError, wave.Error) as error:
             errors.append(f"{folder.name[:8]} · {error}")
     return sorted(meetings, key=lambda item: item.data["created"], reverse=True), errors
 

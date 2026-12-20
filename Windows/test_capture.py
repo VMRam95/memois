@@ -199,6 +199,41 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(blocks[-1][1], 0.0)
         self.assertGreater(blocks[-1][0], 0.1)
 
+    def simulate_loss(self, index):
+        mod, streams = fake_module([MIC, LOOP], LOOP, {MIC["name"]: {}, LOOP["name"]: {}})
+        stop = threading.Event()
+        blocks, warnings = [], []
+
+        def consume(_, mic, system):
+            blocks.append((mic, system))
+            if len(blocks) == 2:
+                streams[index].active = False
+            if len(blocks) == 9:
+                stop.set()
+
+        with mock.patch.object(capture, "_pyaudio", return_value=mod), mock.patch.object(capture, "RETRY_SECONDS", 0), \
+                mock.patch.object(mod.PyAudio, "get_default_wasapi_loopback",
+                                  side_effect=[LOOP] + [dict(LOOP, name="Otra")] * 3) as default:
+            capture.run(MIC["name"], True, stop, consume, warnings.append)
+        self.assertTrue(all(s.closed for s in streams))
+        self.assertEqual(blocks[2][index], 0)
+        self.assertGreater(blocks[-1][1 - index], 0)
+        return streams, blocks, warnings, default.call_count
+
+    def test_disconnected_microphone_recovers_without_changing_device(self):
+        streams, blocks, warnings, _ = self.simulate_loss(0)
+        self.assertEqual(len(streams), 3)
+        self.assertEqual(streams[-1].info["name"], MIC["name"])
+        self.assertGreater(blocks[-1][0], 0)
+        self.assertTrue(any("recuperado" in w for w in warnings))
+
+    def test_retries_bounded_when_output_changes(self):
+        streams, blocks, warnings, attempts = self.simulate_loss(1)
+        self.assertEqual(attempts, 4)
+        self.assertEqual(len(streams), 2)
+        self.assertEqual(blocks[-1][1], 0)
+        self.assertTrue(any("No se pudo recuperar" in w for w in warnings))
+
     def test_writer_error_propagates_and_closes_streams(self):
         mod, streams = fake_module([MIC], None, {"Mic (USB)": {}})
 

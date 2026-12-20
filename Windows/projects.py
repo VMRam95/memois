@@ -75,20 +75,21 @@ def executable(tool, override=""):  # noqa: A002 - public contract name
         folder = Path(directory)
         if not directory or not _local(folder) or folder.resolve() == cwd:
             continue
-        found = shutil.which(tool, path=directory)
-        if not found:
-            continue
-        path = Path(found)
-        if (_local(path) and path.parent.resolve() == folder.resolve()
-                and path.suffix.lower() in SUFFIXES and path.stem.casefold() == tool):
-            return str(path)
+        for suffix in SUFFIXES:
+            found = shutil.which(tool + suffix, path=directory)
+            if not found:
+                continue
+            path = Path(found)
+            if (_local(path) and path.parent.resolve() == folder.resolve()
+                    and path.name.casefold() == tool + suffix):
+                return str(path)
     raise RuntimeError(f"No se encontró {TOOLS[tool]}. Instala su CLI e inicia sesión primero.")
 
 
 def detected(tool):
     try:
         return executable(tool)
-    except (RuntimeError, ValueError):
+    except (RuntimeError, ValueError, OSError):
         return ""
 
 
@@ -150,6 +151,8 @@ class AgentProjects(QWidget):
         name = TOOLS[tool]
         box = layout(self, gap=8)
         box.addWidget(label(f"Proyectos de {name}", "section"))
+        self.empty = label("Todavía no hay proyectos. Elige una carpeta para añadir el primero.", "muted", True)
+        box.addWidget(self.empty)
         self.list = QListWidget()
         self.list.setAccessibleName(f"Proyectos de {name}")
         self.list.setMaximumHeight(110)
@@ -176,7 +179,9 @@ class AgentProjects(QWidget):
         self.detected.setReadOnly(True)
         self.detected.setClearButtonEnabled(False)
         self.detected.setText(detected(tool) or "No encontrado en PATH")
-        box.addWidget(label("Detectado automáticamente", "muted"))
+        box.addLayout(row(label("Detectado automáticamente", "muted"), None,
+                          button("Actualizar", lambda: self.detected.setText(
+                              detected(tool) or "No encontrado en PATH"), "link")))
         box.addWidget(self.detected)
         self.path = field(f"Ruta a {tool}.exe o {tool}.cmd (vacío = detectado)")
         self.path.setText(override(data, tool))
@@ -185,6 +190,8 @@ class AgentProjects(QWidget):
         self.clear()
 
     def refresh(self):
+        self.empty.setVisible(not self.items)
+        self.list.setVisible(bool(self.items))
         self.list.blockSignals(True)
         self.list.clear()
         for project in self.items:

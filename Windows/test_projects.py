@@ -11,7 +11,14 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 import projects
 from library import Meeting
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPlainTextEdit, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QWidget,
+)
 from widgets import STYLE
 
 QT = QApplication.instance() or QApplication([])
@@ -94,7 +101,7 @@ class Executable(Base):
     def test_autodetect_skips_relative_current_and_wrong_names(self):
         where = str(self.root / "bin")
         with patch("os.get_exec_path", return_value=["", ".", "bin", str(Path.cwd()), where]), \
-                patch("shutil.which", side_effect=lambda tool, path: str(Path(path) / f"{tool}.exe")) as which:
+                patch("shutil.which", side_effect=lambda tool, path: str(Path(path) / tool)) as which:
             self.assertEqual(projects.executable("codex"), str(Path(where) / "codex.exe"))
         self.assertEqual([c.kwargs["path"] for c in which.call_args_list], [where])
 
@@ -106,7 +113,9 @@ class Executable(Base):
                 projects.executable("claude")
 
     def test_real_which_in_isolated_path(self):
-        self.program("claude.exe")
+        program = self.program("claude.exe")
+        if os.name != "nt":
+            program.chmod(0o700)  # Only the temporary fixture. which() checks the executable bit here.
         with patch("os.get_exec_path", return_value=[str(self.root / "bin")]):
             self.assertEqual(Path(projects.executable("claude")), self.root / "bin" / "claude.exe")
             with self.assertRaises(RuntimeError):

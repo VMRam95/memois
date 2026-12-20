@@ -272,6 +272,9 @@ class Desktop(unittest.TestCase):
         self.demo = Path(__file__).with_name("Prueba de Memois.mp3").resolve()
         with patch("capture.devices", return_value=([MIC["name"]], True)):
             self.window = App(self.root, desktop=False)
+        # Direct recording with the optional confirmation turned off. The compact
+        # confirmation path is exercised separately, including its default.
+        self.window.settings.update(confirm=False, effects=False)
         self.window.show()
         QT.processEvents()
 
@@ -404,6 +407,9 @@ class Desktop(unittest.TestCase):
         self.assertGreater(w.selected.data["seconds"], 3)
         w.search.setText("CALENDARIO")
         self.assertEqual(w.list.count(), 1)
+        if folder := os.environ.get("MEMOIS_TEST_SHOTS"):
+            wait(lambda: not w.slider.decoder.isDecoding(), 15)
+            self.assertTrue(w.grab().save(str(Path(folder) / "transcripcion-local.png")))
         w.search.setText("zzz")
         self.assertEqual(w.list.count(), 0)
         w.search.clear()
@@ -462,7 +468,8 @@ class Desktop(unittest.TestCase):
         self.assertTrue(self.demo.exists())
         self.assertEqual(w.list.count(), 0)
 
-    def test_settings_protect_key_and_allow_forgetting_it(self):
+    @patch("native.check_shortcuts", return_value=None)
+    def test_settings_protect_key_and_allow_forgetting_it(self, shortcuts):
         d = Settings(self.window)
         d.key.setText("private")
         with patch("native.protect_key", return_value="protected"):
@@ -475,6 +482,7 @@ class Desktop(unittest.TestCase):
         d.forget.setChecked(True)
         d.save()
         self.assertNotIn("key", d.data)
+        self.assertEqual(shortcuts.call_count, 2)
 
     def test_controls_fit_small_window_and_long_titles(self):
         w = self.window

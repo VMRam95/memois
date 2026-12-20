@@ -15,6 +15,7 @@ BLOCK_BYTES = int(RATE * BLOCK_SECONDS) * 2
 LEAD_BLOCKS = 2            # jitter cushion before the first block
 MAX_BACKLOG_BLOCKS = 5     # beyond this a source is drifting/stalled: trim
 MIC_STALL_SECONDS = 2.0    # a live mic always delivers, even silence
+RETRY_SECONDS = 5.0
 
 
 def _pyaudio():
@@ -180,6 +181,7 @@ def run(microphone, system, stop, on_block, warn):
         started = time.monotonic()
         deadline = started + BLOCK_SECONDS * LEAD_BLOCKS
         written = 0
+        retry = None
         while not stop.is_set():
             wait = deadline - time.monotonic()
             stopping = wait > 0 and stop.wait(wait)
@@ -188,6 +190,26 @@ def run(microphone, system, stop, on_block, warn):
             if time.monotonic() - deadline > 1.0:  # caller blocked us: resync
                 deadline = time.monotonic() + BLOCK_SECONDS
             blocks = {}
+            # Retry a lost source alongside the surviving one. Never silently
+            # switch to an unrelated microphone or mistake quiet loopback for loss.
+            if retry and not stopping and deadline >= retry[0]:
+                _, label, name, tries = retry
+                try:
+                    info = (_find_microphone(pa, pyaudio, name) if label == "micrófono"
+                            else pa.get_default_wasapi_loopback())
+                    if info["name"] != name:
+                        raise RuntimeError("La fuente predeterminada ha cambiado.")
+                    reopened = _open(pa, pyaudio, label, info)
+                    if label == "micrófono":
+                        mic = reopened
+                    else:
+                        sys_src = reopened
+                    retry = None
+                    warn(f"Se ha recuperado el {label}. Revisa el intervalo sin señal.")
+                except (OSError, RuntimeError, ValueError, LookupError):
+                    retry = (deadline + RETRY_SECONDS, label, name, tries - 1) if tries > 1 else None
+                    if not retry:
+                        warn(f"No se pudo recuperar el {label}. Continúa la otra fuente.")
             for source in (mic, sys_src):
                 if source is None:
                     continue
@@ -199,7 +221,7 @@ def run(microphone, system, stop, on_block, warn):
                     dead = not source.stream.is_active() or (
                         source is mic
                         and time.monotonic() - source.last_data > MIC_STALL_SECONDS)
-                except OSError:
+                except (OSError, RuntimeError, ValueError):
                     dead = True
                 if dead:
                     _close(source)
@@ -211,8 +233,9 @@ def run(microphone, system, stop, on_block, warn):
                         raise RuntimeError(
                             f"El {source.label} ha dejado de funcionar y no "
                             "queda ninguna fuente de audio.")
-                    warn(f"El {source.label} se ha desconectado; la grabación "
-                         "sigue con la otra fuente.")
+                    retry = (deadline + RETRY_SECONDS, source.label, source.info["name"], 3)
+                    warn(f"El {source.label} se ha desconectado. Se intentará recuperar. "
+                         "La grabación sigue con la otra fuente.")
                     continue
                 block, dropped = source.take()
                 if dropped:

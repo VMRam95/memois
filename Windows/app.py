@@ -1,8 +1,11 @@
 """Memois for Windows."""
 import html
 import os
+import re
 import shutil
 import sys
+from bisect import bisect_right
+from datetime import datetime
 from pathlib import Path
 
 import capture
@@ -11,9 +14,11 @@ import jobs
 import native
 import offline
 import speech
+from compact import Compact
 from library import EXTENSIONS, Meeting, clock, load_meetings, read_json, save_json
 from PySide6.QtCore import QLockFile, QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import (
+    QColor,
     QCursor,
     QDesktopServices,
     QFont,
@@ -21,6 +26,8 @@ from PySide6.QtGui import (
     QKeySequence,
     QPixmap,
     QShortcut,
+    QTextCursor,
+    QTextFormat,
 )
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -34,20 +41,19 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
-    QProgressBar,
     QScrollArea,
     QSizePolicy,
-    QSlider,
     QStackedWidget,
     QSystemTrayIcon,
     QTextBrowser,
+    QTextEdit,
     QWidget,
 )
 from widgets import (
     ICON,
     STYLE,
     Choice,
-    Floating,
+    Playback,
     Region,
     Wave,
     button,
@@ -55,13 +61,16 @@ from widgets import (
     frame,
     label,
     layout,
+    level_bar,
     row,
 )
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 
 class App(QMainWindow):
+    application_version = APP_VERSION
+
     def __init__(self, home, desktop=True):
         super().__init__()
         self.setWindowTitle("Memois")
@@ -81,8 +90,9 @@ class App(QMainWindow):
         self.player.setAudioOutput(self.output)
         self.player.errorOccurred.connect(lambda *_: self.notice(
             "No se pudo reproducir. Revisa el archivo y la salida de audio de Windows.", True))
-        self.floating = Floating(self.stop, self.screenshot, self.restore)
-        self.floating.setWindowIcon(self.windowIcon())
+        self.preparing = self.compact_mode = False
+        self.after_preview = None
+        self.sound_started = False
         central = QWidget()
         self.setCentralWidget(central)
         app = layout(central, gap=0)
@@ -90,13 +100,18 @@ class App(QMainWindow):
         top = layout(header, horizontal=True, pad=13)
         logo = label()
         logo.setPixmap(QPixmap(str(ICON)).scaled(50, 50, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.side_toggle = button("‹", self.toggle_sidebar)
+        self.side_toggle.setFixedWidth(36)
+        top.addWidget(self.side_toggle)
         top.addWidget(logo)
         top.addWidget(label("Memois", "brand"))
         top.addStretch()
         self.usage = button("Uso", lambda: dialogs.usage(self), "link")
         self.preferences = button("Ajustes", self.open_settings)
         self.new = button("+  Nueva grabación", self.new_recording, "accent")
-        for control in [self.usage, self.preferences, self.new]:
+        self.compact_button = button("Compacto", self.enter_compact)
+        self.compact_button.setToolTip("Usar el panel flotante de Memois")
+        for control in [self.compact_button, self.usage, self.preferences, self.new]:
             top.addWidget(control)
         app.addWidget(header)
         app.addWidget(frame("spectrum"))
@@ -109,11 +124,14 @@ class App(QMainWindow):
         self.sidebar.setFixedWidth(282)
         left = layout(self.sidebar, pad=14, gap=12)
         self.count = label("0", "muted")
-        left.addLayout(row(label("Grabaciones", "section"), None, self.count))
+        self.clear_button = button("Vaciar…", self.clear_all, "link")
+        self.clear_button.setAccessibleName("Eliminar todas las grabaciones")
+        left.addLayout(row(label("Grabaciones", "section"), self.count, None, self.clear_button))
         self.search = field("Buscar título, fecha o texto")
         self.search.setToolTip("Busca también por duración o estado")
         self.search.textChanged.connect(self.filter)
-        QShortcut(QKeySequence.Find, self, activated=self.search.setFocus)
+        QShortcut(QKeySequence.Find, self, activated=self.focus_search)
+        QShortcut(QKeySequence.HelpContents, self, activated=dialogs.open_guide)
         left.addWidget(self.search)
         self.empty = label("", "muted", True)
         left.addWidget(self.empty)
@@ -121,16 +139,22 @@ class App(QMainWindow):
         self.list.setAccessibleName("Grabaciones guardadas")
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.currentItemChanged.connect(self.select)
+        self.list.itemDoubleClicked.connect(lambda *_: self.rename() if self.selected else None)
         left.addWidget(self.list, 1)
         left.addWidget(frame("rule"))
         self.import_button = button("Importar audio…", self.import_audio)
         left.addWidget(self.import_button)
-        left.addWidget(button("Abrir carpeta", lambda: self.open_path(self.root), "link"))
+        self.repair = button("Reparar…", self.retry_recovery, "link")
+        self.repair.setToolTip("Volver a buscar y recuperar grabaciones interrumpidas")
+        left.addLayout(row(button("Abrir carpeta", lambda: self.open_path(self.root), "link"), None, self.repair))
         main.addWidget(self.sidebar)
+        self.show_sidebar(not self.settings.get("collapsed", False))
         self.pages = QStackedWidget()
         main.addWidget(self.pages, 1)
         self.build_recorder()
         self.build_detail()
+        self.floating = Compact(self)
+        self.live.toggled.connect(self.toggle_captions)
         self.new_recording()
         self.filter()
         self.refresh_devices()
@@ -144,14 +168,90 @@ class App(QMainWindow):
                 self.tray = QSystemTrayIcon(self.windowIcon(), self)
                 self.tray.setToolTip("Memois")
                 menu = QMenu(self)
-                menu.addAction("Abrir Memois", self.restore)
-                menu.addAction("Grabar o parar", self.toggle)
-                menu.addAction("Salir", self.quit_app)
+                menu.aboutToShow.connect(lambda: self.populate_menu(menu))
                 self.tray.setContextMenu(menu)
                 self.tray.activated.connect(lambda reason: self.restore() if reason ==
                                             QSystemTrayIcon.Trigger else None)
                 self.tray.show()
+        self.apply_tray()
+        if self.desktop and self.settings.get("always_panel"):
+            self.floating.present("idle")
         self.setAcceptDrops(True)
+
+    def apply_tray(self):
+        if not self.tray:
+            return
+        hidden = bool(self.settings.get("hide_icon", False))
+        if (self.windowType() == Qt.Tool) != hidden:
+            visible = self.isVisible()
+            self.setWindowFlags(Qt.Tool if hidden else Qt.Window)
+            if visible:
+                self.show()
+
+    def populate_menu(self, menu):
+        menu.clear()
+        menu.addAction("Abrir Memois", self.restore)
+        menu.addAction("Modo compacto", self.enter_compact).setEnabled(not self.work)
+        command = "Cancelar preparación" if self.preparing else "Parar" if self.recording else "Grabar"
+        menu.addAction(command + "\t" + self.shortcut.text(), self.toggle).setEnabled(not self.work)
+        menu.addSeparator()
+        recent = menu.addMenu("Grabaciones recientes")
+        recent.setEnabled(bool(self.meetings) and not self.recording and not self.work and not self.preparing)
+        for meeting in self.meetings[:10]:
+            status = "Transcrita" if meeting.transcript else "Pendiente"
+            title = meeting.name.replace("&", "&&")[:38]
+            recent.addAction(f"{title} · {meeting.date} · {clock(meeting.data['seconds'])} · {status}",
+                             lambda checked=False, item=meeting: self.open_recent(item))
+        menu.addAction("Todas las grabaciones", self.focus_search).setEnabled(not self.recording and not self.work)
+        menu.addAction("Ajustes", self.open_settings).setEnabled(self.preferences.isEnabled() and not self.preparing)
+        menu.addAction("Guía de Memois", dialogs.open_guide)
+        menu.addSeparator()
+        menu.addAction("Salir", self.quit_app)
+
+    def open_recent(self, meeting):
+        if not self.recording and not self.work and not self.preparing:
+            self.restore()
+            self.search.clear()
+            self.show_meeting(meeting)
+
+    def show_sidebar(self, show):
+        self.sidebar.setVisible(show)
+        self.side_toggle.setText("‹" if show else "›")
+        title = "Ocultar grabaciones" if show else "Mostrar grabaciones"
+        self.side_toggle.setAccessibleName(title)
+        self.side_toggle.setToolTip(title)
+
+    def toggle_sidebar(self):
+        visible = self.sidebar.isHidden()
+        self.show_sidebar(visible)
+        self.preference(collapsed=not visible)
+
+    def focus_search(self):
+        self.restore()
+        self.show_sidebar(True)
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def enter_compact(self):
+        if self.work or (self.recording and self.recording.preview and not self.preparing):
+            return
+        self.compact_mode = True
+        self.hide()
+        if not self.preparing:
+            self.floating.present("record" if self.recording else "idle")
+
+    def preference(self, **fields):
+        try:
+            self.save_settings(**fields)
+        except OSError as error:
+            self.notice(f"No se han guardado las preferencias. {error}", True)
+
+    def idle_panel(self):
+        if self.compact_mode or (self.settings.get("always_panel") and not self.quitting):
+            self.floating.present("idle")
+        else:
+            self.floating.hide()
+            self.floating.mode = ""
 
     def build_recorder(self):
         scroll = QScrollArea()
@@ -180,13 +280,7 @@ class App(QMainWindow):
         self.meters = []
         meters = layout(horizontal=True, gap=14)
         for source, color in [("Micrófono", "#6deb9a"), ("Sistema", "#54e2ef")]:
-            meter = QProgressBar()
-            meter.setTextVisible(False)
-            meter.setAccessibleName("Nivel de " + source)
-            meter.setFixedHeight(6)
-            meter.setStyleSheet("QProgressBar {background:#3a3b46;border-radius:3px;}"
-                                "QProgressBar::chunk {background:" + color + ";border-radius:3px;}")
-            meter.setValue(0)
+            meter = level_bar(source, color)
             self.meters.append(meter)
             meters.addWidget(label(source, "muted"))
             meters.addWidget(meter, 1)
@@ -223,6 +317,8 @@ class App(QMainWindow):
         self.record = button("●  Grabar", self.toggle, "record")
         self.record.setMinimumSize(125, 44)
         self.shortcut = label(self.settings.get("hotkey", dialogs.RECORD), "muted")
+        self.shortcut.setMaximumWidth(145)
+        self.shortcut.setWordWrap(True)
         actions = row(self.preview, self.photo, None, self.shortcut, self.record)
         actions.setContentsMargins(20, 10, 20, 16)
         pane.addWidget(frame("rule"))
@@ -242,18 +338,28 @@ class App(QMainWindow):
         box.addLayout(headline)
         box.addWidget(self.detail_meta)
         playback = frame("card")
-        controls = layout(playback, horizontal=True, pad=12)
+        player_box = layout(playback, pad=10, gap=4)
+        controls = layout(horizontal=True, gap=8)
         self.play = button("Reproducir", self.play_pause)
         controls.addWidget(self.play)
+        self.rewind = button("−10 s", lambda: self.skip(-10000))
+        self.forward = button("+10 s", lambda: self.skip(10000))
+        self.rewind.setAccessibleName("Retroceder diez segundos")
+        self.forward.setAccessibleName("Avanzar diez segundos")
+        controls.addWidget(self.rewind)
+        controls.addWidget(self.forward)
+        controls.addStretch()
         self.position = label("00:00", "muted")
         controls.addWidget(self.position)
-        self.slider = QSlider(Qt.Horizontal)
+        self.slider = Playback()
         self.slider.setAccessibleName("Posición de reproducción")
         self.slider.setRange(0, 0)
         self.slider.setSingleStep(5000)
         self.slider.setPageStep(15000)
         self.slider.valueChanged.connect(self.player.setPosition)
-        controls.addWidget(self.slider, 1)
+        player_box.addWidget(self.slider)
+        player_box.addLayout(controls)
+        controls.addWidget(label("/", "muted"))
         self.duration = label("00:00", "muted")
         controls.addWidget(self.duration)
         self.player.durationChanged.connect(self.duration_changed)
@@ -269,9 +375,28 @@ class App(QMainWindow):
         self.find.textChanged.connect(self.render_text)
         self.speaker = Choice()
         self.speaker.setAccessibleName("Filtrar por voz")
-        self.speaker.setMaximumWidth(185)
         self.speaker.currentIndexChanged.connect(self.render_text)
-        box.addLayout(row(self.find, self.speaker))
+        self.find.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.find.returnPressed.connect(lambda: self.move_match(1))
+        self.speaker.setMaximumWidth(140)
+        self.match_count = label("", "muted")
+        self.previous_match = button("↑", lambda: self.move_match(-1))
+        self.next_match = button("↓", lambda: self.move_match(1))
+        for item, name in [(self.previous_match, "Coincidencia anterior"), (self.next_match, "Coincidencia siguiente")]:
+            item.setFixedWidth(38)
+            item.setAccessibleName(name)
+            item.setToolTip(name)
+        self.visible_turns = []
+        self.turn_starts = []
+        self.active_turn = self.match = -1
+        self.match_widgets = (self.match_count, self.previous_match, self.next_match)
+        find_row = layout(horizontal=True, gap=5)
+        find_row.addWidget(self.find, 1)
+        for item in [*self.match_widgets, self.speaker]:
+            find_row.addWidget(item)
+        box.addLayout(find_row)
+        self.images = button("", self.browse_shots, "link")
+        box.addWidget(self.images, 0, Qt.AlignLeft)
         self.text = QTextBrowser()
         self.text.setAccessibleName("Texto de la reunión")
         self.text.setOpenLinks(False)
@@ -295,31 +420,64 @@ class App(QMainWindow):
         self.settings = data
 
     def open_settings(self):
+        if self.recording or self.work or self.preparing or QApplication.activeModalWidget():
+            return
+        if not self.isVisible():
+            self.restore()
         if self.keys:
             self.keys.close()
-        dialog = dialogs.Settings(self)
+        changed_startup = False
+        dialog = None
+        before = self.settings.get("startup", False)
         try:
-            if dialog.exec():
-                save_json(self.config, dialog.data)
-                self.settings = dialog.data
-                self.shortcut.setText(self.settings["hotkey"])
-                self.update_privacy()
-                if self.selected:
-                    self.render_text()
-                    self.update_model_label()
-                self.notice("Ajustes guardados")
-        except OSError as error:
+            dialog = dialogs.Settings(self)
+            if not dialog.exec():
+                return
+            data = dialog.data
+            if self.keys:
+                self.register_keys(data)
+            if data["startup"] != before:
+                native.startup(data["startup"])
+                changed_startup = True
+            save_json(self.config, data)
+            self.settings = data
+            self.shortcut.setText(self.settings["hotkey"])
+            if data["mic"] is not None and self.mic.findData(data["mic"]) < 0:
+                self.mic.insertItem(self.mic.count() - 1, "No disponible · " + data["mic"], data["mic"])
+            self.mic.setCurrentIndex(max(0, self.mic.findData(data["mic"])))
+            self.apply_tray()
+            self.idle_panel()
+            self.update_privacy()
+            if self.selected:
+                self.render_text()
+                self.update_model_label()
+            self.notice("Ajustes guardados")
+        except (OSError, ValueError) as error:
+            if self.keys:
+                self.keys.close()
+            if changed_startup:
+                try:
+                    native.startup(before)
+                except OSError:
+                    self.notice("No se pudo restaurar el inicio automático. Revisa los ajustes de Windows.", True)
+                    return
             self.notice(f"No se han guardado los ajustes. {error}", True)
         finally:
-            if self.keys:
+            if dialog is not None:
+                dialog.key.clear()
+                dialog.deleteLater()
+            if self.keys and not self.keys.actions:
                 self.register_keys()
 
-    def register_keys(self):
+    def register_keys(self, pending=None):
+        data = self.settings if pending is None else pending
         for index, key, default, callback in [(0x4D01, "hotkey", dialogs.RECORD, self.toggle),
                                                 (0x4D02, "photo_key", dialogs.SCREENSHOT, self.screenshot)]:
             try:
-                self.keys.add(index, self.settings.get(key, default), callback)
+                self.keys.add(index, data.get(key, default), callback)
             except (OSError, ValueError) as error:
+                if pending is not None:
+                    raise
                 self.notice(str(error), True)
 
     def get_key(self):
@@ -372,6 +530,32 @@ class App(QMainWindow):
             text = "El audio se guarda en este equipo. Solo se envía si eliges transcribirlo."
         self.privacy.setText(text)
 
+    def toggle_captions(self, enabled):
+        rec = self.recording
+        if rec and not rec.preview and not rec.stop.is_set():
+            if enabled:
+                key = self.get_key()
+                if not key or QMessageBox.question(
+                        self.floating if self.floating.isVisible() else self, "Subtítulos en directo",
+                        "El audio se enviará a AssemblyAI y consumirá saldo hasta que los desactives. ¿Continuar?",
+                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                    self.live.setChecked(False)
+                    if not key:
+                        self.floating.set_warning(self.info.text())
+                    return
+                rec.set_live(key)
+            else:
+                rec.set_live("")
+                self.caption.hide()
+        self.floating.update_captions()
+
+    def live_status(self):
+        stream = self.recording.live if self.recording else None
+        if not stream:
+            return "Conectando a AssemblyAI…"
+        language = f" · {stream.language}" if stream.language else ""
+        return f"{stream.status}{language} · 16 kHz · {stream.bytes_sent // 1024} KiB enviados"
+
     def update_model_label(self):
         default = "Español local · sin conexión" if self.local() else "Transcripción con AssemblyAI"
         self.detail_status.setText(self.selected.data.get("model", default))
@@ -389,26 +573,30 @@ class App(QMainWindow):
                 title = self.list.fontMetrics().elidedText(prefix + item.name, Qt.ElideRight,
                                                             self.sidebar.width() - 67)
                 entry = QListWidgetItem(f"{title}\n{item.date}    {length}")
-                entry.setToolTip(item.name)
+                state = "Transcrita" if item.transcript else "Pendiente"
+                entry.setToolTip(f"{item.name} · {state}")
+                entry.setData(Qt.AccessibleDescriptionRole, state)
                 entry.setData(Qt.UserRole, item)
                 self.list.addItem(entry)
                 if self.selected is item:
                     self.list.setCurrentItem(entry)
             self.count.setText(str(self.list.count()))
+            self.clear_button.setVisible(bool(self.meetings))
             self.empty.setText("No hay coincidencias." if self.meetings else
                                "Las reuniones que grabes o importes aparecerán aquí.")
             self.empty.setVisible(self.list.count() == 0)
 
     def select(self, item, previous):
-        if item and not self.recording:
+        if item and not self.recording and not self.preparing and not self.work:
             self.notice()
             self.show_meeting(item.data(Qt.UserRole))
 
     def new_recording(self):
-        if self.work or self.recording:
+        if self.work or self.recording or self.preparing:
             return
         self.player.stop()
         self.player.setSource(QUrl())
+        self.slider.load()
         self.selected = None
         self.list.setCurrentRow(-1)
         self.pages.setCurrentIndex(0)
@@ -422,10 +610,16 @@ class App(QMainWindow):
         self.new.setEnabled(not self.work)
         self.player.stop()
         self.slider.setRange(0, 0)
+        self.slider.load(meeting.audio)
         self.position.setText("00:00")
         self.duration.setText(clock(meeting.data["seconds"]))
-        self.player.setSource(QUrl.fromLocalFile(str(meeting.audio)))
-        self.find.clear()
+        source = QUrl.fromLocalFile(str(meeting.audio))
+        if self.player.source() == source:
+            self.duration_changed(self.player.duration())
+        else:
+            self.player.setSource(source)
+        with QSignalBlocker(self.find):
+            self.find.clear()
         self.detail_title.setText(self.detail_title.fontMetrics().elidedText(
             meeting.name, Qt.ElideRight, max(260, self.width() - self.sidebar.width() - 172)))
         self.detail_title.setToolTip(meeting.name)
@@ -434,8 +628,9 @@ class App(QMainWindow):
             meta.append("Recuperada")
         if meeting.data.get("processed"):
             meta.append("Procesada")
-        if meeting.data.get("screens"):
-            meta.append(f"{len(meeting.data['screens'])} capturas")
+        count = len(meeting.data.get("screens", []))
+        self.images.setVisible(bool(count))
+        self.images.setText("Ver captura de pantalla" if count == 1 else f"Ver las {count} capturas de pantalla")
         self.detail_meta.setText("   ·   ".join(meta))
         self.transcribe.setText("Reanudar" if meeting.data.get("job") else
                                 "Retranscribir" if meeting.transcript else "Transcribir")
@@ -460,35 +655,98 @@ class App(QMainWindow):
         data = self.selected.data
         names = data.get("speakers", {})
         turns = data.get("turns", [])
-        query = self.find.text().casefold().strip()
+        query = self.find.text().strip()
+        pattern = re.compile(re.escape(query), re.IGNORECASE) if query else None
+
+        def marked(text):
+            if not pattern:
+                return html.escape(text)
+            parts = pattern.split(text)
+            matches = pattern.findall(text)
+            return html.escape(parts[0]) + "".join(
+                '<span style="background-color:#655320;color:#ffefb0">' + html.escape(match)
+                + "</span>" + html.escape(tail) for match, tail in zip(matches, parts[1:]))
+
         voice = self.speaker.currentData()
+        self.visible_turns = []
+        self.turn_starts = [int(t["start"]) for t in turns]
         lines = []
-        for turn in turns:
+        for index, turn in enumerate(turns):
             speaker = turn.get("speaker", "")
             title = names.get(speaker) or (f"Voz {speaker}" if speaker else "")
             if voice and speaker != voice:
                 continue
-            if query not in (turn["text"] + " " + title).casefold():
+            if pattern and not pattern.search(turn["text"] + " " + title):
                 continue
-            ms = int(turn["start"])
+            self.visible_turns.append(index)
+            ms = self.turn_starts[index]
             lines.append(f'<p><a style="color:#67e4ef" href="time:{ms}">{clock(ms / 1000)}</a>'
-                         f' &nbsp; <b>{html.escape(title)}</b></p>'
-                         f'<p style="line-height:140%">{html.escape(turn["text"])}</p>')
+                         f' &nbsp; <b>{marked(title)}</b></p>'
+                         f'<p style="line-height:140%">{marked(turn["text"])}</p>')
         if not turns:
             live = data.get("live_text")
             if live:
-                if query in live.casefold():
-                    lines.append("<p>Subtítulos en directo</p><p>" + html.escape(live) + "</p>")
+                if not pattern or pattern.search(live):
+                    self.visible_turns.append(0)
+                    lines.append("<p>Subtítulos en directo</p><p>" + marked(live) + "</p>")
             else:
                 message = ("Pulsa Transcribir para obtener el texto en español en este equipo."
                            if self.local() else "Pulsa Transcribir para enviar el audio a AssemblyAI y obtener el texto.")
                 lines.append(f'<p style="color:#b1b1bf">{message}</p>')
         self.text.setHtml("".join(lines) or "<p>Sin coincidencias.</p>")
+        for control in self.match_widgets:
+            control.setVisible(bool(query))
+            control.setEnabled(control is self.match_count or len(self.visible_turns) > 1)
+        self.active_turn = self.match = -1
+        self.match_count.setText("0/0")
+        if query:
+            self.move_match(1)
+        else:
+            self.highlight_turn(self.player.position())
+
+    def move_match(self, direction):
+        if self.visible_turns and self.find.text().strip():
+            count = len(self.visible_turns)
+            self.match = (self.match + direction) % count
+            self.match_count.setText(f"{self.match + 1}/{count}")
+            self.highlight(self.match, "#463b21", True)
+
+    def highlight_turn(self, ms):
+        if self.find.text().strip() or not self.turn_starts:
+            return
+        index = bisect_right(self.turn_starts, ms) - 1
+        if index == self.active_turn:
+            return
+        self.active_turn = index
+        if index in self.visible_turns:
+            self.highlight(self.visible_turns.index(index), "#19393f",
+                           self.player.playbackState() == QMediaPlayer.PlayingState)
+        else:
+            self.text.setExtraSelections([])
+
+    def highlight(self, index, color, scroll):
+        block = self.text.document().findBlockByNumber(index * 2)
+        if not block.isValid():
+            return
+        cursor = QTextCursor(block)
+        if scroll:
+            self.text.setTextCursor(cursor)
+            self.text.ensureCursorVisible()
+        selection = QTextEdit.ExtraSelection()
+        cursor.movePosition(QTextCursor.NextBlock, QTextCursor.KeepAnchor)
+        cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+        selection.cursor = cursor
+        selection.format.setBackground(QColor(color))
+        selection.format.setProperty(QTextFormat.FullWidthSelection, True)
+        self.text.setExtraSelections([selection])
 
     def seek_turn(self, url):
         if url.scheme() == "time" and url.path().isdigit():
             self.player.setPosition(int(url.path()))
             self.player.play()
+
+    def skip(self, amount):
+        self.player.setPosition(max(0, min(self.player.position() + amount, self.slider.maximum())))
 
     def play_pause(self):
         if self.player.playbackState() == QMediaPlayer.PlayingState:
@@ -503,6 +761,7 @@ class App(QMainWindow):
             with QSignalBlocker(self.slider):
                 self.slider.setValue(ms)
         self.position.setText(clock(ms / 1000))
+        self.highlight_turn(ms)
 
     def duration_changed(self, ms):
         if not self.selected or not ms:
@@ -518,12 +777,15 @@ class App(QMainWindow):
                 self.notice(str(exc), True)
 
     def busy(self, active):
-        for widget in [self.preferences, self.import_button, self.list, self.more, self.transcribe]:
+        for widget in [self.preferences, self.import_button, self.list, self.more, self.transcribe,
+                       self.clear_button, self.repair]:
             widget.setDisabled(active)
         self.new.setEnabled(not active and self.selected is not None)
         self.search.setDisabled(active)
         self.record.setEnabled(not active or bool(self.recording))
         self.preview.setEnabled(not active or bool(self.recording))
+        self.compact_button.setEnabled(not self.work and not (self.recording and self.recording.preview))
+        self.floating.start.setEnabled(not active)
 
     def preflight(self):
         if self.recording:
@@ -532,26 +794,111 @@ class App(QMainWindow):
             self.start(True)
 
     def toggle(self):
-        if self.recording:
+        if self.preparing:
+            self.cancel_check()
+        elif self.recording:
             self.stop()
         elif not self.work and not QApplication.activeModalWidget():
             if self.selected:
                 self.new_recording()
-            self.start(False)
+            if self.settings.get("confirm", True):
+                self.preparing = True
+                self.floating.set_warning()
+                self.refresh_devices()
+                self.floating.present("check")
+                self.restart_check()
+            else:
+                self.start(False)
+
+    def restart_check(self, refresh=False):
+        if not self.preparing:
+            return
+        self.floating.confirm.setDisabled(True)
+        self.floating.set_warning()
+        if self.recording:
+            self.after_preview = "refresh" if refresh else "retry"
+            self.stop()
+            return
+        if refresh:
+            self.refresh_devices()
+            self.floating.sync_sources()
+        self.start(True)
+
+    def cancel_check(self):
+        if not self.preparing:
+            return
+        self.preparing = False
+        self.after_preview = None
+        self.idle_panel()
+        if self.recording:
+            self.stop()
+        else:
+            self.finish_check()
+
+    def reset_controls(self):
+        self.preview.setText("Probar niveles")
+        self.preview.show()
+        self.photo.hide()
+        self.photo.setText("Capturar zona")
+        self.record.setText("●  Grabar")
+        self.record.show()
+        self.shortcut.show()
+        self.controls_enabled(True)
+        self.state.setText(self.ready_text)
+        self.timer.setText("00:00")
+        self.caption.hide()
+        self.update_privacy()
+        for meter in self.meters:
+            meter.setValue(0)
+        self.wave.levels.extend([0] * self.wave.levels.maxlen)
+        self.wave.update()
+
+    def finish_check(self):
+        self.preparing = False
+        self.busy(False)
+        self.reset_controls()
+        self.idle_panel()
+        self.notice()
+        self.floating.set_warning()
+
+    def confirm_check(self):
+        if not self.preparing or not self.recording or self.recording.stop.is_set():
+            return
+        if self.live.isChecked() and not self.get_key():
+            self.floating.set_warning(self.info.text())
+            return
+        self.after_preview = "record"
+        self.floating.confirm.setDisabled(True)
+        self.stop()
+
+    def controls_enabled(self, enabled):
+        for widget in [self.mic, self.system, self.name, self.refresh]:
+            widget.setEnabled(enabled)
+        self.live.setEnabled(enabled or not self.preparing)
+
+    def start_error(self, message):
+        self.notice(message, True)
+        if self.preparing:
+            self.busy(True)
+            self.controls_enabled(False)
+            self.floating.set_warning(message)
+        elif self.compact_mode:
+            self.restore()
 
     def start(self, preview):
         mic, system = self.mic.currentData(), self.system.isChecked()
         if mic is None and not system:
-            self.notice("Elige un micrófono o activa el audio del sistema.", True)
+            self.start_error("Elige un micrófono o activa el audio del sistema.")
             return
         live = self.live.isChecked() and not preview
         key = self.get_key() if live else ""
         if live and not key:
+            self.start_error(self.info.text())
             return
         try:
             self.save_settings(mic=mic, system=system)
         except OSError as error:
-            self.notice(f"No se puede escribir en la carpeta de Memois. {error}", True)
+            self.start_error(f"No se puede escribir en la carpeta de Memois. {error}")
             return
         self.notice()
         self.player.stop()
@@ -561,10 +908,10 @@ class App(QMainWindow):
         self.recording.caption.connect(self.on_caption)
         self.recording.finished.connect(self.recorded)
         self.busy(True)
-        for widget in [self.mic, self.system, self.name, self.live, self.refresh]:
-            widget.setDisabled(True)
+        self.controls_enabled(False)
+        self.sound_started = False
         self.state.setText("COMPROBANDO NIVELES" if preview else "CONECTANDO AUDIO")
-        self.preview.setVisible(preview)
+        self.preview.setVisible(preview and not self.preparing)
         self.preview.setText("Terminar prueba")
         self.privacy.setText("La prueba de niveles no guarda ni envía audio." if preview else self.privacy.text())
         self.record.setText("■  Parar")
@@ -572,11 +919,19 @@ class App(QMainWindow):
         self.shortcut.setVisible(not preview)
         for wave in (self.wave, self.floating.wave):
             wave.levels.extend([0] * wave.levels.maxlen)
-        self.floating.caption.hide()
+        self.floating.caption.clear()
+        if not preview:
+            self.floating.photo.setText("Foto")
+            self.floating.timer.setText("● 00:00")
+            self.floating.set_warning()
+            self.floating.hide()
+            self.floating.stop.setEnabled(True)
+            self.floating.photo.setEnabled(False)
         self.recording.start()
 
     def recording_warning(self, message):
         self.notice(message, True)
+        self.floating.set_warning(message)
 
     def on_level(self, seconds, mic, system):
         if not self.recording or self.recording.stop.is_set():
@@ -585,29 +940,33 @@ class App(QMainWindow):
         for value, meter in zip((mic, system), self.meters):
             meter.setValue(round(value * 100))
         self.wave.push(max(mic, system))
-        if not self.recording.preview:
+        if self.preparing:
+            self.floating.update_level(seconds, mic, system)
+            self.floating.confirm.setEnabled(True)
+        elif not self.recording.preview:
+            if not self.sound_started:
+                self.sound_started = True
+                self.floating.present("record")
+                if self.settings.get("effects", True):
+                    dialogs.play_sound(self.settings.get("start_sound", "SystemAsterisk"))
             self.state.setText("●  GRABANDO")
             self.photo.show()
-            self.floating.update_level(seconds, max(mic, system))
-            if not self.floating.isVisible():
-                pos = self.settings.get("position")
-                area = self.screen().availableGeometry()
-                x, y = pos or (area.center().x() - self.floating.width() // 2, area.top() + 16)
-                self.floating.move(max(area.left(), min(x, area.right() - self.floating.width())),
-                                   max(area.top(), min(y, area.bottom() - 130)))
-                self.floating.show()
+            self.floating.photo.setEnabled(True)
+            self.floating.update_level(seconds, mic, system)
 
     def on_caption(self, text):
-        for item in (self.caption, self.floating.caption):
-            item.setText(text[-140:])
-            item.show()
-        self.floating.adjustSize()
+        if self.recording and self.live.isChecked():
+            self.caption.setText(text[-140:])
+            self.caption.show()
+            self.floating.set_caption(text)
 
     def stop(self):
         if self.recording and not self.recording.stop.is_set():
             if self.region:
                 self.region.reject()
             self.recording.stop.set()
+            self.floating.stop.setDisabled(True)
+            self.floating.photo.setDisabled(True)
             self.state.setText("FINALIZANDO…")
             self.record.setDisabled(True)
             self.preview.setDisabled(True)
@@ -617,31 +976,36 @@ class App(QMainWindow):
         rec = self.recording
         rec.wait()
         self.recording = None
+        pending = self.after_preview
+        self.after_preview = None
+        if self.preparing and not self.quitting:
+            rec.deleteLater()
+            if pending in ("retry", "refresh"):
+                self.restart_check(refresh=pending == "refresh")
+                return
+            if pending == "record":
+                self.preparing = False
+                self.floating.hide()
+                self.start(False)
+                if not self.recording:
+                    self.busy(False)
+                    self.reset_controls()
+                    self.idle_panel()
+                return
+            self.start_error(rec.error or "Sin señal. Revisa las fuentes y pulsa Actualizar.")
+            return
+        self.preparing = False
         self.busy(False)
-        if self.floating.isVisible():
-            try:
-                self.save_settings(position=[self.floating.x(), self.floating.y()])
-            except OSError as err:
-                self.notice(str(err), True)
         self.floating.hide()
-        self.preview.setText("Probar niveles")
-        self.preview.show()
-        self.photo.hide()
-        self.photo.setText("Capturar zona")
-        self.record.setText("●  Grabar")
-        self.record.show()
-        self.shortcut.show()
-        for widget in [self.mic, self.system, self.name, self.live, self.refresh]:
-            widget.setEnabled(True)
-        self.state.setText(self.ready_text)
-        self.timer.setText("00:00")
-        self.caption.hide()
-        self.update_privacy()
-        for meter in self.meters:
-            meter.setValue(0)
-        self.wave.levels.extend([0] * self.wave.levels.maxlen)
-        self.wave.update()
+        if not rec.preview and self.sound_started and self.settings.get("effects", True):
+            dialogs.play_sound(self.settings.get("stop_sound", "SystemDefault"))
+        self.reset_controls()
         if rec.saved:
+            if self.name.text().strip() and self.name.text().strip() != rec.meeting.name:
+                try:
+                    rec.meeting.update(name=self.name.text().strip())
+                except OSError as error:
+                    self.notice(f"Se guardó el audio, pero no el cambio de nombre. {error}", True)
             self.name.clear()
             self.live.setChecked(False)
             self.meetings.insert(0, rec.meeting)
@@ -649,6 +1013,9 @@ class App(QMainWindow):
             self.show_meeting(rec.meeting)
             if not self.info.text():
                 self.notice("Grabación guardada")
+        self.floating.set_warning()
+        if not self.quitting:
+            self.idle_panel()
         if rec.error:
             self.notice(rec.error, True)
             if not self.isVisible():
@@ -678,6 +1045,7 @@ class App(QMainWindow):
                 raise OSError("No se pudo guardar la captura.")
             meeting.update(screens=screens + [{"file": name, "at": rec.samples / capture.RATE}])
             self.photo.setText(f"Capturas · {len(screens) + 1}")
+            self.floating.photo.setText(f"Foto · {len(screens) + 1}")
         except OSError as error:
             self.notice(str(error), True)
 
@@ -708,7 +1076,7 @@ class App(QMainWindow):
         work.start()
 
     def import_audio(self, path=None):
-        if self.recording or self.work:
+        if self.recording or self.work or self.preparing:
             return
         if not path:
             types = " ".join("*" + x for x in EXTENSIONS)
@@ -777,14 +1145,14 @@ class App(QMainWindow):
         rate = 0.15 if model == speech.STANDARD else 0.21
         if model in (speech.STANDARD, speech.BEST):
             runs["cost"] += seconds / 3600 * (rate + (0.02 if self.settings.get("speakers", True) else 0))
-        self.save_settings(usage=stats)
+        self.save_settings(usage=stats, last_run=datetime.now().strftime("%d/%m/%Y · %H:%M"))
         self.notice("Transcripción guardada")
 
     def copy_text(self):
         meeting = self.selected
         text = meeting.transcript or meeting.data.get("live_text", "")
-        for shot in meeting.data.get("screens", []):
-            text += f"\n[{clock(shot['at'])}] {meeting.folder / shot['file']}"
+        for index, shot in enumerate(meeting.data.get("screens", []), 1):
+            text += f"\n[{clock(shot['at'])}] {meeting.shot(index)}"
         QApplication.clipboard().setText(f"# {meeting.name}\n\n{text}")
         self.notice("Texto copiado")
 
@@ -802,35 +1170,45 @@ class App(QMainWindow):
                 speakers.addAction(self.speaker.itemText(i), lambda checked=False, k=key: self.rename_speaker(k))
         if meeting.transcript or meeting.data.get("live_text"):
             menu.addAction("Exportar texto…", self.export_text)
-        if meeting.transcript:
             menu.addAction("Consultar con Claude o Codex…", self.agent)
         for tool in ("claude", "codex"):
             if (meeting.folder / f"{tool}.txt").is_file():
                 menu.addAction(f"Ver respuesta de {tool}", lambda checked=False, t=tool:
-                               self.open_path(meeting.folder / f"{t}.txt"))
+                               self.view_answer(t))
         if meeting.data.get("screens"):
-            shots = menu.addMenu("Capturas")
-            for index, shot in enumerate(meeting.data["screens"], 1):
-                file = meeting.folder / f"captura-{index:04}.png"
-                shots.addAction(clock(shot["at"]), lambda checked=False, f=file: self.open_path(f))
+            menu.addAction("Ver capturas…", self.browse_shots)
         menu.addSeparator()
         menu.addAction("Eliminar grabación…", self.delete)
         menu.exec(self.more.mapToGlobal(self.more.rect().bottomLeft()))
 
+    def browse_shots(self):
+        if self.selected and self.selected.data.get("screens"):
+            dialogs.screenshots(self, self.selected)
+
+    def view_answer(self, tool):
+        try:
+            last = (self.selected.folder / f"{tool}.txt").read_text(encoding="utf-8")
+            dialogs.answer(self, tool, self.selected.data.get(f"{tool}_project", ""), last)
+        except (OSError, ValueError) as error:
+            self.notice(f"No se pudo leer la respuesta. {error}", True)
+
     def agent(self):
         try:
-            request = dialogs.agent_dialog(self, self.selected)
+            import projects
+            request = projects.agent_dialog(self, self.selected)
             if not request:
                 return
-            tool, folder, prompt = request
+            tool, folder, prompt, project_name = request
+            override = projects.override(self.settings, tool)
             path = self.selected.folder / f"{tool}.txt"
 
             def received(text):
                 path.write_text(text, encoding="utf-8")
-                self.change(processed=True)
+                self.change(processed=True, **{f"{tool}_project": project_name})
                 self.notice(f"Respuesta de {tool} guardada en Opciones.")
+                dialogs.answer(self, tool, project_name, text)
 
-            self.execute(jobs.Work(lambda _: jobs.ask_agent(tool, folder, prompt)),
+            self.execute(jobs.Work(lambda _: jobs.ask_agent(tool, folder, prompt, override)),
                          received, f"Consultando a {tool}…")
         except (ValueError, OSError) as exc:
             self.notice(str(exc), True)
@@ -863,6 +1241,38 @@ class App(QMainWindow):
         if ok and name.strip():
             self.change(name=name.strip()[:160])
 
+    def retry_recovery(self):
+        if self.work or self.recording or self.preparing:
+            return
+        selected = self.selected.folder if self.selected else None
+        existing = {m.folder for m in self.meetings}
+        self.new_recording()
+
+        def restored(result):
+            meetings, errors = result
+            count = sum(m.folder not in existing for m in meetings)
+            self.meetings = meetings
+            self.filter()
+            if chosen := next((m for m in meetings if m.folder == selected), None):
+                self.show_meeting(chosen)
+            if errors:
+                self.notice("Quedan archivos sin reparar. Se han conservado en disco. " + errors[0], True)
+            else:
+                self.notice(f"Grabaciones recuperadas: {count}." if count else "No hay grabaciones pendientes de reparar.")
+
+        self.execute(jobs.Work(lambda _: load_meetings(self.root)), restored, "Buscando grabaciones interrumpidas…")
+
+    def clear_all(self):
+        if self.work or self.recording or self.preparing or not self.meetings:
+            return
+        count = len(self.meetings)
+        if QMessageBox.question(self, "Eliminar todas las grabaciones",
+                f"Se eliminarán las {count} grabaciones, también las que no muestra el filtro, "
+                "con su audio, capturas, respuestas y texto. No se puede deshacer. ¿Continuar?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.remove_meetings(list(self.meetings))
+
     def delete(self):
         meeting = self.selected
         if QMessageBox.question(self, "Eliminar grabación",
@@ -870,22 +1280,32 @@ class App(QMainWindow):
             "La acción no se puede deshacer. ¿Continuar?", QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No) != QMessageBox.Yes:
             return
-        self.player.stop()
-        self.player.setSource(QUrl())
+        self.remove_meetings([meeting])
+
+    def remove_meetings(self, items):
+        self.new_recording()
         try:
-            shutil.rmtree(meeting.folder)
-            self.meetings.remove(meeting)
-            self.new_recording()
-            self.filter()
-            self.notice("Grabación eliminada")
+            for meeting in items:
+                folder = meeting.folder
+                if (meeting not in self.meetings or folder.parent != self.root or folder.is_symlink()
+                        or folder.is_junction() or not re.fullmatch("[0-9a-f]{32}", folder.name)):
+                    raise OSError("La carpeta no se reconoce como una grabación de Memois.")
+                shutil.rmtree(folder)
+                self.meetings.remove(meeting)
+            self.notice("Grabación eliminada" if len(items) == 1 else "Grabaciones eliminadas")
         except OSError as exc:
             self.notice(f"No se pudo completar el borrado. {exc}", True)
+        finally:
+            self.filter()
 
     def open_path(self, path):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             self.notice("Windows no pudo abrir el archivo o la carpeta.", True)
 
     def restore(self):
+        self.compact_mode = False
+        if not self.preparing and not self.recording:
+            self.idle_panel()
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -904,6 +1324,9 @@ class App(QMainWindow):
             self.notice("Espera a que termine la operación antes de salir.", True)
             event.ignore()
             return
+        if self.preparing:
+            self.preparing = False
+            self.after_preview = None
         if self.recording:
             event.ignore()
             if self.recording.preview or QMessageBox.question(self, "Salir de Memois",
@@ -916,12 +1339,14 @@ class App(QMainWindow):
             return
         self.player.stop()
         self.player.setSource(QUrl())
+        self.slider.load()
         if self.keys:
             self.keys.close()
             QApplication.instance().removeNativeEventFilter(self.keys)
         if self.tray:
             self.tray.hide()
-        self.floating.close()
+        self.floating.hide()
+        self.floating.deleteLater()
         event.accept()
         if self.desktop:
             # Leave the event loop after accepting this close. quit() can send
@@ -965,7 +1390,9 @@ def main():
     except (OSError, ValueError, TypeError, KeyError) as error:
         QMessageBox.critical(None, "Memois", f"No se han podido abrir los datos locales. {error}")
         return 1
-    if "--background" not in sys.argv or not window.tray:
+    if "--compact" in sys.argv:
+        window.enter_compact()
+    elif "--background" not in sys.argv or not window.tray:
         window.show()
     if len(sys.argv) == 2 and sys.argv[1].strip() and not sys.argv[1].startswith("-"):
         window.import_audio(sys.argv[1])

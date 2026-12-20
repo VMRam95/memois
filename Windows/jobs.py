@@ -1,9 +1,9 @@
 """Blocking work is isolated from the Qt event loop."""
-import os
+import ctypes
 import subprocess
+import sys
 import threading
 import wave
-from pathlib import Path
 
 import capture
 from library import RATE, Chunks, Meeting
@@ -28,12 +28,37 @@ class Recording(QThread):
         self.stop = threading.Event()
         self.samples = 0
         self.silent = 0
+        self.live_key = live_key
+        self.live = None
+        self.sessions = []
         self.turns = {}
-        self.live = Live(live_key, self.on_turn, self.warning.emit) if live_key else None
+        self.turn_lock = threading.Lock()
+        self.stream_lock = threading.Lock()
 
-    def on_turn(self, index, text):
-        self.turns[index] = text
-        self.caption.emit(text)
+    def set_live(self, key):
+        with self.stream_lock:
+            self.live_key = key
+            if not key and self.live:
+                self.live.stop.set()
+                self.live = None
+
+    def on_turn(self, session, index, text):
+        with self.turn_lock:
+            self.turns[session, index] = text
+            # Keep the live view bounded. The full transcript is saved at the end.
+            recent = sorted(self.turns)[-100:]
+            self.caption.emit("\n".join(self.turns[i] for i in recent))
+
+    def stream(self, pcm):
+        with self.stream_lock:
+            if not self.live_key:
+                return
+            if self.live is None:
+                session = len(self.sessions)
+                self.live = Live(self.live_key, lambda i, t: self.on_turn(session, i, t), self.warning.emit)
+                self.sessions.append(self.live)
+                self.live.thread.start()
+            self.live.push(pcm)
 
     def block(self, pcm, mic, system):
         if not self.preview:
@@ -41,10 +66,7 @@ class Recording(QThread):
                 self.meeting = Meeting.create(self.root, self.name)
                 self.chunks = Chunks(self.meeting.folder)
             self.chunks.write(pcm)
-            if self.live:
-                if not self.samples:
-                    self.live.thread.start()
-                self.live.push(pcm)
+            self.stream(pcm)
             self.silent = self.silent + len(pcm) // 2 if max(mic, system) < 0.0005 else 0
             if self.silent == RATE * 10:
                 self.warning.emit("Diez segundos sin señal. Revisa las fuentes y el volumen.")
@@ -52,13 +74,17 @@ class Recording(QThread):
         self.levels.emit(self.samples / RATE, mic, system)
 
     def run(self):
+        awake = sys.platform == "win32" and not self.preview
+        if awake:
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)
         try:
             capture.run(self.microphone, self.system, self.stop, self.block, self.warning.emit)
         except Exception as error:  # noqa: BLE001 - report all recorder failures across the Qt thread boundary
             self.error = str(error) or "Se interrumpió la grabación."
         finally:
-            if self.live:
-                self.live.stop.set()
+            if awake:
+                ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+            self.set_live("")
             if self.chunks:
                 try:
                     self.chunks.close()
@@ -66,13 +92,13 @@ class Recording(QThread):
                     self.saved = True
                 except (OSError, ValueError, EOFError, wave.Error) as error:
                     self.error = f"No se pudo terminar el audio. Conserva los fragmentos. {error}"
-            if self.live and self.live.thread.ident is not None:
-                self.live.thread.join()
-                if self.turns and self.saved:
-                    try:
-                        self.meeting.update(live_text=" ".join(self.turns[i] for i in sorted(self.turns)))
-                    except OSError:
-                        self.error = "Se guardó el audio, pero no los subtítulos."
+            for stream in self.sessions:
+                stream.thread.join()
+            if self.turns and self.saved:
+                try:
+                    self.meeting.update(live_text=" ".join(self.turns[i] for i in sorted(self.turns)))
+                except OSError:
+                    self.error = "Se guardó el audio, pero no los subtítulos."
 
 
 class Work(QThread):
@@ -97,21 +123,10 @@ def transcription(meeting, key, model, speakers):
                                         meeting.data.get("job"), task.progress.emit, task.stop))
 
 
-def ask_agent(tool, folder, prompt):
+def ask_agent(tool, folder, prompt, override=""):
     # Constant executable and flags. No transcript or user input in the command line.
-    import shutil
-    if tool not in ("claude", "codex"):
-        raise ValueError("Agente desconocido.")
-    # Do not let a meeting, a ZIP or the selected project supply an executable.
-    exe = None
-    for directory in os.get_exec_path():
-        if Path(directory).is_absolute() and Path(directory).resolve() != Path.cwd():
-            exe = shutil.which(tool, path=directory)
-            if exe and Path(exe).is_absolute() and Path(exe).parent.resolve() == Path(directory).resolve():
-                break
-            exe = None
-    if not exe or Path(exe).suffix.lower() not in (".exe", ".cmd"):
-        raise RuntimeError(f"No se encontró {tool}. Instala su CLI e inicia sesión primero.")
+    import projects
+    exe = projects.executable(tool, override)
     args = (["-p", "--tools", ""] if tool == "claude" else
             ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-"])
     try:
