@@ -1,0 +1,27 @@
+Memois for Windows
+
+The license for Memois by Arturo García Jurado is in LICENSE. The Windows
+port adapts portions of BlaBlaBla's Windows client, including DPAPI and
+global shortcuts. See LICENSE-BlaBlaBla and the original source at
+https://github.com/VMRam95/blablabla/tree/d1430c71076d6ea96c12f31d6d85a2c2dcf8e639/Windows
+
+Python 3.12 is distributed under the PSF license. See Python.txt.
+Python package notices distributed with the wheels are included here.
+
+This distribution uses the unmodified shared libraries of Qt 6.10.0,
+PySide6 and Shiboken6, under the GNU LGPL version 3. The DLLs in _internal
+can be replaced with compatible builds. Modification and reverse engineering
+for debugging modified versions of these libraries are permitted.
+https://download.qt.io/archive/qt/6.10/6.10.0/submodules/
+https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.10.0-src/
+https://doc.qt.io/qtforpython-6/licenses.html
+Qt Multimedia uses FFmpeg. See LGPL-2.1.txt and https://ffmpeg.org/download.html
+
+PyAudioWPatch and PortAudio provide WASAPI capture. See their licenses.
+https://github.com/s0d3s/PyAudioWPatch
+https://github.com/PortAudio/portaudio
+
+Vosk and the original Spanish model vosk-model-small-es-0.42 are bundled
+under Apache License 2.0. See Apache-2.0.txt and the model's README.
+https://github.com/alphacep/vosk-api
+https://alphacephei.com/vosk/models

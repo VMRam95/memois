@@ -1,0 +1,33 @@
+Memois para Windows 11 de 64 bits
+
+Extrae todo el ZIP a una carpeta de tu usuario. Abre Memois.exe.
+Conserva _internal junto al ejecutable. Funciona sin Python, sin terminal,
+sin cuenta de GitHub y sin instalar herramientas de desarrollo.
+
+Para probar sin micrófono, pulsa Importar audio y elige Prueba de Memois.mp3
+en esta carpeta. Pulsa Transcribir y busca la palabra calendario. Por defecto,
+el reconocimiento en español se hace en tu PC con Vosk. Puedes buscar, copiar
+o exportar el texto desde Opciones. Revisa las cifras y los nombres propios
+antes de usar una transcripción. La muestra contiene voz sintética de eSpeak NG.
+
+Para grabar una reunión, usa Nueva grabación. Elige el micrófono y decide
+si quieres incluir el audio del sistema. Conecta los auriculares antes de
+abrir Memois o pulsa Actualizar. Usa Probar niveles, habla y comprueba la señal.
+Grabar y Parar comparten el atajo Ctrl+Mayús+R. Durante la grabación,
+Ctrl+Mayús+S permite seleccionar una zona de la pantalla.
+
+Para distinguir voces o trabajar con otros idiomas, entra en Ajustes,
+introduce tu propia clave de AssemblyAI y selecciona su modelo. Para los
+subtítulos en directo también necesitas la clave. Estas opciones envían audio
+a AssemblyAI y pueden consumir saldo. Informa a los participantes antes
+de grabar y confirma que puedes compartir el contenido.
+
+Las grabaciones se guardan en %LOCALAPPDATA%\Memois\Grabaciones.
+Los audios y textos se conservan sin cifrar. La clave usa la protección
+de tu cuenta de Windows. No compartas la carpeta de datos.
+Para actualizar, cierra Memois desde la bandeja y extrae el nuevo ZIP
+en otra carpeta. La biblioteca permanece en tu perfil.
+
+Esta distribución del fork VMRam95/memois no está firmada. Comprueba
+el origen y el SHA-256 del archivo. Si una política de seguridad impide
+abrirlo, consulta al administrador del equipo. No desactives la protección.
