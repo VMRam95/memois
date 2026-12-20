@@ -22,6 +22,15 @@
 
 ---
 
+## Windows 11 x64
+
+The [portable Windows edition](Windows/README.md) in this fork includes offline
+Spanish transcription and a synthetic audio sample. Download the Windows ZIP
+from [the fork's releases](https://github.com/VMRam95/memois/releases),
+extract the whole folder and open **Memois.exe**. Keep `_internal` beside it.
+No GitHub account or build tools are required. AssemblyAI features use your
+own API key.
+
 ## Features
 
 - **Dual audio capture** — Records both system audio (what others say) and your microphone simultaneously using ScreenCaptureKit + AVAudioEngine
