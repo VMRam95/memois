@@ -25,12 +25,14 @@ final class LiveTranscriptionService: ObservableObject {
         let speaker: String?
         let startMs: Int
         let endMs: Int
+        var words: [EchoFilter.Word] = []
     }
 
     nonisolated static let modelID = "assemblyai-stt-3-7-realtime"
     /// USD per hour, from AssemblyAI's pricing page. Telling speakers apart is an add-on.
     nonisolated static let pricePerHourUSD = 0.30, speakersPricePerHourUSD = 0.12
 
+    /// Without the echo of the speakers in the microphone.
     @Published private(set) var committedTurns: [Turn] = []
     @Published private(set) var partial: String = ""
     @Published private(set) var status: Status = .idle
@@ -55,6 +57,8 @@ final class LiveTranscriptionService: ObservableObject {
     private var sessionCount = 0
     private var liveChannels: Set<ObjectIdentifier> = []
     private var partials: [ObjectIdentifier: String] = [:]
+    /// Everything received, echo included: the two copies arrive in any order.
+    private var receivedTurns: [Turn] = []
     private var letters: [String: String] = [:]
 
     init() {
@@ -77,6 +81,8 @@ final class LiveTranscriptionService: ObservableObject {
     func reset() {
         stop()
         committedTurns = []
+        receivedTurns = []
+        system.forgetLevels()
         detectedLanguage = nil
         speakerNames = [:]
         letters = [:]
@@ -146,7 +152,9 @@ final class LiveTranscriptionService: ObservableObject {
 
     /// What has been said so far, in the format a batch transcript is saved in.
     var utterances: [TranscriptUtterance] {
-        committedTurns.map {
+        // While somebody is still talking, what the microphone heard meanwhile may turn out to be an echo.
+        let settledMs = partials[ObjectIdentifier(system)] == nil ? Int.max : receivedTurns.last { !isMine($0) }?.endMs ?? 0
+        return committedTurns.filter { !isMine($0) || $0.endMs <= settledMs }.map {
             TranscriptUtterance(id: UUID(), speaker: $0.speaker ?? "A", text: $0.text, startMs: $0.startMs, endMs: $0.endMs)
         }
     }
@@ -213,21 +221,41 @@ final class LiveTranscriptionService: ObservableObject {
         }
         guard case .turn(let payload) = event else { return }
         if let lang = payload.languageCode { detectedLanguage = lang }
-        partials[ObjectIdentifier(channel)] = payload.endOfTurn ? nil : payload.transcript
-        partial = partials.values.filter { !$0.isEmpty }.joined(separator: "\n")
+        partials[ObjectIdentifier(channel)] = payload.endOfTurn || payload.transcript.isEmpty ? nil : payload.transcript
+        partial = partials[ObjectIdentifier(system)] ?? partials[ObjectIdentifier(microphone)] ?? ""
         guard payload.endOfTurn else { return }
 
         let key = "\(session).\(payload.turnOrder)"
-        committedTurns.removeAll { $0.key == key }
+        receivedTurns.removeAll { $0.key == key }
         for (part, words) in payload.partsBySpeaker.enumerated() where !words.text.isEmpty {
             let turn = Turn(
                 id: "\(key).\(part)", key: key, text: words.text, language: payload.languageCode,
                 speaker: hasSpeakers ? letter(for: channel === microphone ? "me" : "\(session).\(words.speaker ?? "?")") : nil,
-                startMs: channel.recordingMs(words.startMs), endMs: channel.recordingMs(words.endMs)
+                startMs: channel.recordingMs(words.startMs), endMs: channel.recordingMs(words.endMs),
+                words: words.words.map { .init(text: $0.text, startMs: channel.recordingMs($0.start), endMs: channel.recordingMs($0.end)) }
             )
-            let position = committedTurns.lastIndex { $0.startMs <= turn.startMs }.map { $0 + 1 } ?? 0
-            committedTurns.insert(turn, at: position)
+            let position = receivedTurns.lastIndex { $0.startMs <= turn.startMs }.map { $0 + 1 } ?? 0
+            receivedTurns.insert(turn, at: position)
         }
+        committedTurns = withoutEcho(receivedTurns)
+    }
+
+    private func isMine(_ turn: Turn) -> Bool { turn.speaker != nil && turn.speaker == letters["me"] }
+
+    private func withoutEcho(_ turns: [Turn]) -> [Turn] {
+        let others = turns.filter { !isMine($0) }
+        return turns.flatMap { turn -> [Turn] in
+            guard isMine(turn) else { return [turn] }
+            let near = others.filter { $0.endMs >= turn.startMs - 2500 && $0.startMs <= turn.endMs + 2500 }
+            guard !near.isEmpty else { return [turn] }
+            let kept = EchoFilter.keep(turn.words, system: near.flatMap(\.words), systemIsLoud: system.isLoud)
+            if kept == [turn.words] { return [turn] }
+            return kept.enumerated().map { index, words in
+                Turn(id: "\(turn.id).\(index)", key: turn.key, text: words.map(\.text).joined(separator: " "), language: turn.language,
+                     speaker: turn.speaker, startMs: words[0].startMs, endMs: words[words.count - 1].endMs, words: words)
+            }
+        }
+        .sorted { $0.startMs < $1.startMs }
     }
 
     /// Speakers get A, B, C… in order of appearance. AssemblyAI starts over on every
@@ -251,6 +279,8 @@ private final class LiveChannel: @unchecked Sendable {
     private var sentMs = 0
     /// Session time → recording time. A second entry appears when the source went quiet for a while (device change).
     private var clock: [(sessionMs: Int, recordingMs: Int)] = []
+    /// Tenths of a second of the recording in which this source was playing something.
+    private var loudTenths: Set<Int> = []
 
     init() {
         pipeline.onChunk = { [weak self] in self?.send($0) }
@@ -276,6 +306,12 @@ private final class LiveChannel: @unchecked Sendable {
     /// Seconds of audio sent in the current session.
     var seconds: Double { lock.withLock { Double(sentMs) / 1000 } }
 
+    func isLoud(from startMs: Int, to endMs: Int) -> Bool {
+        lock.withLock { (startMs / 100...max(startMs, endMs) / 100).contains(where: loudTenths.contains) }
+    }
+
+    func forgetLevels() { lock.withLock { loudTenths = [] } }
+
     func askToFinish() {
         lock.withLock { client }?.requestTermination()
     }
@@ -294,6 +330,11 @@ private final class LiveChannel: @unchecked Sendable {
             let now = Int(Date().timeIntervalSince(recordingStartedAt) * 1000) - length
             let expected = clock.last.map { $0.recordingMs + sentMs - $0.sessionMs }
             if expected == nil || now - expected! > 1500 { clock.append((sentMs, now)) }
+            let peak = chunk.withUnsafeBytes { $0.bindMemory(to: Int16.self).lazy.map { $0.magnitude }.max() ?? 0 }
+            if peak > 330, let mark = clock.last { // -40 dB
+                let start = mark.recordingMs + sentMs - mark.sessionMs
+                loudTenths.formUnion(start / 100...(start + length) / 100)
+            }
             sentMs += length
             return client
         }
@@ -307,6 +348,7 @@ extension LiveTranscriptionMessage.TurnPayload {
         let text: String
         let startMs: Int
         let endMs: Int
+        var words: [LiveTranscriptionMessage.Word] = []
     }
 
     /// People answer each other faster than turns end, so one turn often carries several speakers.
@@ -325,13 +367,13 @@ extension LiveTranscriptionMessage.TurnPayload {
             }
         }
         guard runs.count > 1 else {
-            return [Part(speaker: runs[0].speaker, text: transcript, startMs: first.start, endMs: last.end)]
+            return [Part(speaker: runs[0].speaker, text: transcript, startMs: first.start, endMs: last.end, words: words)]
         }
         // Some languages do not put spaces between words.
         let separator = words.map(\.text).joined() == transcript ? "" : " "
         return runs.map { run in
             Part(speaker: run.speaker, text: run.words.map(\.text).joined(separator: separator),
-                 startMs: run.words[0].start, endMs: run.words[run.words.count - 1].end)
+                 startMs: run.words[0].start, endMs: run.words[run.words.count - 1].end, words: run.words)
         }
     }
 }
