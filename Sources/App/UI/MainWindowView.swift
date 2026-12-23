@@ -894,7 +894,7 @@ struct MainWindowView: View {
 
                             HStack {
                                 Circle()
-                                    .fill(model == TranscriptionModel.universal35Pro.rawValue ? Color.brandCyan : Color.brandYellow)
+                                    .fill(model == TranscriptionModel.stt37.rawValue ? Color.brandCyan : Color.brandYellow)
                                     .frame(width: 8, height: 8)
                                 Text(modelLabel)
                                     .font(.system(size: 12, weight: .medium))

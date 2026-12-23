@@ -41,7 +41,8 @@ final class RealtimeTranscriptionClient: NSObject {
         components?.queryItems = [
             URLQueryItem(name: "sample_rate", value: "16000"),
             URLQueryItem(name: "encoding", value: "pcm_s16le"),
-            URLQueryItem(name: "speech_model", value: "universal-streaming-multilingual"),
+            URLQueryItem(name: "speech_model", value: "assemblyai-stt-3-7-realtime"),
+            URLQueryItem(name: "language_detection", value: "true"),
             URLQueryItem(name: "format_turns", value: "true"),
         ]
         guard let url = components?.url else { throw ConnectError.invalidURL }

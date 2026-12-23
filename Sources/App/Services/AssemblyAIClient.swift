@@ -48,7 +48,7 @@ final class AssemblyAIClient {
         ]
 
         // Map model setting to AssemblyAI speech_models (list format).
-        // Universal-3.5 Pro covers 18 languages, so we list Universal-2 behind it
+        // STT-3.7 covers 32 languages, so we list Universal-2 behind it
         // as the fallback for everything else — same order AssemblyAI defaults to.
         body["speech_models"] = TranscriptionModel.speechModels(for: model)
 
