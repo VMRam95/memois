@@ -271,7 +271,9 @@ final class AudioRecorder: NSObject, ObservableObject {
         ) { [weak self, weak engine] _ in
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 500_000_000) // let the device settle
-                guard let self, self.isRecording, let engine, self.micEngine === engine else { return }
+                // A real change leaves the engine stopped. Picking a specific device also posts this
+                // on every start: restarting a running engine would loop and chop the mic.
+                guard let self, self.isRecording, let engine, self.micEngine === engine, !engine.isRunning else { return }
                 self.restartMic(reason: "audio configuration changed")
             }
         }
