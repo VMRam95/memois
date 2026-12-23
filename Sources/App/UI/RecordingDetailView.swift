@@ -31,6 +31,8 @@ struct RecordingDetailView: View {
     @State private var filterBySpeaker: String?
     @State private var pendingSendRequest: PendingSendRequest?
     @State private var extraPromptText: String = ""
+    @State private var notes: MeetingNotes?
+    @State private var showsNotes = false
 
     struct PendingSendRequest: Identifiable {
         let id = UUID()
@@ -119,6 +121,15 @@ struct RecordingDetailView: View {
             // Audio player (shared)
             AudioPlayerView(audioURL: recording.audioURL, player: player)
 
+            if notes != nil || hasUtterances {
+                Picker("", selection: $showsNotes) {
+                    Text("Transcript").tag(false)
+                    Text("Notes").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
             // Speaker renaming section
             if !detectedSpeakers.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -183,6 +194,9 @@ struct RecordingDetailView: View {
                 )
             }
 
+            if showsNotes {
+                notesContent
+            } else {
             // Search bar
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
@@ -291,6 +305,7 @@ struct RecordingDetailView: View {
                     scrollToCurrentMatch(proxy: proxy)
                 }
             }
+            }
 
             // Actions
             HStack(spacing: 12) {
@@ -299,7 +314,7 @@ struct RecordingDetailView: View {
                 Button {
                     let pasteboard = NSPasteboard.general
                     pasteboard.clearContents()
-                    pasteboard.setString(copyText, forType: .string)
+                    pasteboard.setString(showsNotes ? notes?.markdown(names: speakerNames) ?? "" : copyText, forType: .string)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "doc.on.doc")
@@ -307,7 +322,7 @@ struct RecordingDetailView: View {
                     }
                     .font(.system(size: 12, weight: .medium))
                 }
-                .disabled(displayTranscript.isEmpty && screenshots.isEmpty)
+                .disabled(showsNotes ? notes == nil : displayTranscript.isEmpty && screenshots.isEmpty)
 
                 Button {
                     if let url = recording.transcriptionURL {
@@ -344,12 +359,17 @@ struct RecordingDetailView: View {
             detectedSpeakers = extractSpeakers(from: loadedTranscript)
             screenshots = model.loadScreenshots(for: recording)
             utterances = loadedUtterances
+            notes = MeetingNotes.load(from: recording.folderURL)
+            showsNotes = notes != nil
             for agent in HeadlessCodingAgent.allCases {
                 if let savedResponse = model.loadHeadlessCodingResponse(for: recording, agent: agent) {
                     agentResponses[agent] = savedResponse
                     sentAgents.insert(agent)
                 }
             }
+        }
+        .onChange(of: model.writingNotes.contains(recording.id)) { _, writing in
+            if !writing { notes = MeetingNotes.load(from: recording.folderURL) }
         }
         .sheet(item: $selectedScreenshot) { screenshot in
             ScreenshotPreviewView(
@@ -365,6 +385,45 @@ struct RecordingDetailView: View {
         }
         .sheet(item: $pendingSendRequest) { request in
             extraPromptSheet(for: request)
+        }
+    }
+
+    // MARK: - Notes
+
+    private var notesContent: some View {
+        let isWriting = model.writingNotes.contains(recording.id)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if isWriting {
+                    ProgressView().controlSize(.small)
+                    Text("Writing notes…")
+                } else if let notes, !notes.isFinal {
+                    Text("Written during the meeting: they may not cover the end.")
+                } else if notes != nil {
+                    Text("Written by AI: check names, figures and agreements against the audio.")
+                } else {
+                    Text("Summary, decisions, tasks and open questions, written by AssemblyAI from this transcript.")
+                }
+                Spacer()
+                Button(notes == nil ? "Write notes" : "Rewrite") { model.writeNotes(for: recording.id) }
+                    .disabled(isWriting || !hasUtterances || model.settings.assemblyAIKey.isEmpty)
+                    .help(model.settings.assemblyAIKey.isEmpty ? "Add your AssemblyAI key in Settings first"
+                          : hasUtterances ? "Sends the transcript to AssemblyAI" : "Transcribe the recording first")
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.white.opacity(0.6))
+
+            ScrollView {
+                if let notes {
+                    MeetingNotesView(notes: notes, names: speakerNames) { atMs in
+                        player.seek(to: Double(atMs) / 1000)
+                        if !player.isPlaying { player.play() }
+                    }
+                    .padding(14)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surfaceCard))
         }
     }
 

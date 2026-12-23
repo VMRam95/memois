@@ -57,6 +57,7 @@ enum TranscriptionModel: String, CaseIterable {
         case "best": "Universal-3 Pro (retired)"
         case "nano": "Nano (retired)"
         case "universal-3-5-pro": "Universal-3.5 Pro (retired)"
+        case LiveTranscriptionService.modelID: "STT-3.7 Realtime (live)"
         default: TranscriptionModel(rawValue: id)?.label ?? id
         }
     }

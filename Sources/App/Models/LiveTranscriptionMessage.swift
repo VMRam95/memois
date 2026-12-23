@@ -26,6 +26,7 @@ enum LiveTranscriptionMessage {
         let words: [Word]?
         let languageCode: String?
         let languageConfidence: Double?
+        let speakerLabel: String?
     }
 
     struct TerminationPayload {
@@ -39,6 +40,7 @@ enum LiveTranscriptionMessage {
         let confidence: Double
         let text: String
         let wordIsFinal: Bool
+        let speaker: String?
     }
 }
 
@@ -78,7 +80,7 @@ extension LiveTranscriptionMessage.BeginPayload: Decodable {}
 extension LiveTranscriptionMessage.TurnPayload: Decodable {
     private enum CodingKeys: String, CodingKey {
         case turn_order, turn_is_formatted, end_of_turn, transcript
-        case end_of_turn_confidence, words, language_code, language_confidence
+        case end_of_turn_confidence, words, language_code, language_confidence, speaker_label
     }
 
     init(from decoder: Decoder) throws {
@@ -91,6 +93,7 @@ extension LiveTranscriptionMessage.TurnPayload: Decodable {
         words = try c.decodeIfPresent([LiveTranscriptionMessage.Word].self, forKey: .words)
         languageCode = try c.decodeIfPresent(String.self, forKey: .language_code)
         languageConfidence = try c.decodeIfPresent(Double.self, forKey: .language_confidence)
+        speakerLabel = try c.decodeIfPresent(String.self, forKey: .speaker_label)
     }
 }
 
@@ -108,7 +111,7 @@ extension LiveTranscriptionMessage.TerminationPayload: Decodable {
 
 extension LiveTranscriptionMessage.Word: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case start, end, confidence, text, word_is_final
+        case start, end, confidence, text, word_is_final, speaker
     }
 
     init(from decoder: Decoder) throws {
@@ -118,6 +121,7 @@ extension LiveTranscriptionMessage.Word: Decodable {
         confidence = try c.decode(Double.self, forKey: .confidence)
         text = try c.decode(String.self, forKey: .text)
         wordIsFinal = try c.decodeIfPresent(Bool.self, forKey: .word_is_final) ?? false
+        speaker = try c.decodeIfPresent(String.self, forKey: .speaker)
     }
 }
 

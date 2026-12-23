@@ -1,16 +1,12 @@
 import AVFoundation
 import Foundation
 
-/// Receives Float32 48 kHz mono PCM from system audio (ScreenCaptureKit),
-/// decimates to 16 kHz, encodes to little-endian Int16, and emits ~100 ms
+/// Receives Float32 48 kHz mono PCM from system audio (ScreenCaptureKit) or the
+/// microphone (one pipeline per source), decimates to 16 kHz, encodes to little-endian Int16, and emits ~100 ms
 /// chunks (3200 bytes) to `onChunk` on a serial queue.
 ///
 /// Designed to be called from the audio thread without blocking.
-///
-/// v1: system-audio-only. The product use-case is meeting transcription
-/// (Zoom/Meet/etc), so the relevant signal is what comes out of the speakers,
-/// not the user's own mic. Mic input is intentionally ignored.
-final class LiveAudioPipeline {
+final class LiveAudioPipeline: @unchecked Sendable {
     /// Emits raw PCM s16le bytes ready for AssemblyAI Universal-Streaming.
     /// Called on the pipeline's serial queue.
     var onChunk: ((Data) -> Void)?
@@ -39,8 +35,10 @@ final class LiveAudioPipeline {
     private var loggedFirstBuffer = false
 
     func ingestMic(_ buffer: AVAudioPCMBuffer) {
-        // Intentionally ignored in v1 — see file-level note.
-        _ = buffer
+        guard let samples = Self.extractFloatSamples(from: buffer), !samples.isEmpty else { return }
+        queue.async { [weak self] in
+            self?.process(samples: samples)
+        }
     }
 
     func ingestSystem(_ sampleBuffer: CMSampleBuffer) {

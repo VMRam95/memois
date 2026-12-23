@@ -28,6 +28,7 @@
 - **Global shortcut** — Start/stop recording from anywhere with a customizable keyboard shortcut (default: `⌥⇧R`)
 - **Floating indicator** — Draggable recording indicator with live timer and audio level visualization
 - **AssemblyAI transcription** — Batch transcription with STT-3.7 or Universal-2
+- **Live notes** — Optional summary, decisions, tasks and open questions written while you record, and for any transcribed recording
 - **Speaker diarization** — Identifies who said what in the transcript
 - **Crash-safe recording** — Audio saved in 1-minute chunks so you never lose more than the last minute
 - **Usage tracking** — Monitor transcription usage, cost estimates, and free tier remaining

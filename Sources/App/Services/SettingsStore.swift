@@ -86,6 +86,11 @@ final class SettingsStore: ObservableObject {
         didSet { userDefaults.set(liveSubtitlesEnabled, forKey: Keys.liveSubtitlesEnabled) }
     }
 
+    /// Notes written while recording. Off by default: it sends the microphone too and costs more than subtitles.
+    @Published var liveNotesEnabled: Bool {
+        didSet { userDefaults.set(liveNotesEnabled, forKey: Keys.liveNotesEnabled) }
+    }
+
     @Published var liveSubtitlesPanelExpanded: Bool {
         didSet { userDefaults.set(liveSubtitlesPanelExpanded, forKey: Keys.liveSubtitlesPanelExpanded) }
     }
@@ -177,6 +182,7 @@ final class SettingsStore: ObservableObject {
         ).rawValue
         self.speakerDiarization = userDefaults.object(forKey: Keys.speakerDiarization) as? Bool ?? true
         self.liveSubtitlesEnabled = userDefaults.object(forKey: Keys.liveSubtitlesEnabled) as? Bool ?? false
+        self.liveNotesEnabled = userDefaults.object(forKey: Keys.liveNotesEnabled) as? Bool ?? false
         self.liveSubtitlesPanelExpanded = userDefaults.object(forKey: Keys.liveSubtitlesPanelExpanded) as? Bool ?? true
         self.liveSubtitlesPanelHeight = userDefaults.object(forKey: Keys.liveSubtitlesPanelHeight) as? Double ?? 480
         self.liveSubtitlesPanelWidth = userDefaults.object(forKey: Keys.liveSubtitlesPanelWidth) as? Double ?? 320
@@ -336,6 +342,7 @@ private enum Keys {
     static let transcriptionModel = "settings.transcriptionModel"
     static let speakerDiarization = "settings.speakerDiarization"
     static let liveSubtitlesEnabled = "settings.liveSubtitlesEnabled"
+    static let liveNotesEnabled = "settings.liveNotesEnabled"
     static let liveSubtitlesPanelExpanded = "settings.liveSubtitlesPanelExpanded"
     static let liveSubtitlesPanelHeight = "settings.liveSubtitlesPanelHeight"
     static let liveSubtitlesPanelWidth = "settings.liveSubtitlesPanelWidth"

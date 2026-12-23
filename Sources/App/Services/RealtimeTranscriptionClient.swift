@@ -31,7 +31,7 @@ final class RealtimeTranscriptionClient: NSObject {
     /// Establishes the WebSocket and returns a stream of decoded server events.
     /// The stream finishes when the server closes the session, on error, or
     /// when `terminate()` is called.
-    func connect(apiKey: String) throws -> AsyncStream<LiveTranscriptionMessage> {
+    func connect(apiKey: String, speakerLabels: Bool = false) throws -> AsyncStream<LiveTranscriptionMessage> {
         lock.lock()
         defer { lock.unlock() }
 
@@ -41,10 +41,13 @@ final class RealtimeTranscriptionClient: NSObject {
         components?.queryItems = [
             URLQueryItem(name: "sample_rate", value: "16000"),
             URLQueryItem(name: "encoding", value: "pcm_s16le"),
-            URLQueryItem(name: "speech_model", value: "assemblyai-stt-3-7-realtime"),
+            URLQueryItem(name: "speech_model", value: LiveTranscriptionService.modelID),
             URLQueryItem(name: "language_detection", value: "true"),
             URLQueryItem(name: "format_turns", value: "true"),
         ]
+        if speakerLabels {
+            components?.queryItems?.append(URLQueryItem(name: "speaker_labels", value: "true"))
+        }
         guard let url = components?.url else { throw ConnectError.invalidURL }
 
         var request = URLRequest(url: url)
@@ -73,6 +76,13 @@ final class RealtimeTranscriptionClient: NSObject {
                 MemoisDebugLog.shared.write("[ws send error] \(error)")
             }
         }
+    }
+
+    /// Asks the server to send what is left and end the session. The stream finishes when it does.
+    func requestTermination() {
+        guard let json = try? JSONEncoder().encode(LiveTranscriptionTerminate()),
+              let str = String(data: json, encoding: .utf8) else { return }
+        task?.send(.string(str)) { _ in }
     }
 
     /// Sends `{"type":"Terminate"}` and closes the WebSocket.

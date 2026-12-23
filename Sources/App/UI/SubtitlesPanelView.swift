@@ -48,7 +48,7 @@ struct SubtitlesPanelView: View {
                         }
 
                         ForEach(service.committedTurns) { turn in
-                            Text(turn.text)
+                            Text(label(for: turn))
                                 .font(.callout)
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
@@ -85,6 +85,14 @@ struct SubtitlesPanelView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(.quaternary, lineWidth: 0.5)
         )
+    }
+
+    private func label(for turn: LiveTranscriptionService.Turn) -> AttributedString {
+        guard let speaker = turn.speaker else { return AttributedString(turn.text) }
+        var name = AttributedString((service.speakerNames[speaker] ?? "Speaker \(speaker)") + "  ")
+        name.font = .caption.weight(.bold)
+        name.foregroundColor = Color(red: 0.0, green: 0.85, blue: 0.95)
+        return name + AttributedString(turn.text)
     }
 
     private var diagnosticsHUD: some View {

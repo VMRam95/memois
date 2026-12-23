@@ -156,13 +156,7 @@ struct FloatingPanelView: View {
     private var captionsToggleButton: some View {
         let on = model.settings.liveSubtitlesEnabled
         return Button {
-            let willTurnOn = !on
-            model.settings.liveSubtitlesEnabled = willTurnOn
-            if willTurnOn && isRecording && !model.settings.assemblyAIKey.isEmpty {
-                model.liveTranscription.start(apiKey: model.settings.assemblyAIKey)
-            } else if !willTurnOn && isRecording {
-                model.liveTranscription.stop()
-            }
+            model.toggleLiveSubtitles()
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: on ? "captions.bubble.fill" : "captions.bubble")

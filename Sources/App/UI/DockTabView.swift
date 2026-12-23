@@ -15,6 +15,7 @@ struct DockTabView: View {
     var onPillFrameChanged: @MainActor (CGRect?) -> Void = { _ in }
 
     @State private var isExpanded = false
+    @State private var showsNotes = true
     @State private var availableDevices: [AudioDevice] = []
     @FocusState private var nameFocused: Bool
 
@@ -207,7 +208,16 @@ struct DockTabView: View {
                 }
             }
 
-            preflightCaptionsRow
+            preflightRow("Live subtitles", icon: "captions.bubble.fill", isOn: $settings.liveSubtitlesEnabled)
+            preflightRow("Live notes", icon: "sparkles", isOn: $settings.liveNotesEnabled)
+            if settings.liveNotesEnabled || settings.liveSubtitlesEnabled {
+                Text(settings.assemblyAIKey.isEmpty
+                     ? "Add your AssemblyAI key in Settings first."
+                     : settings.liveNotesEnabled ? "Sends your microphone and the system audio to AssemblyAI." : "Sends the system audio to AssemblyAI.")
+                    .font(.system(size: 9))
+                    .foregroundStyle(settings.assemblyAIKey.isEmpty ? .orange : .white.opacity(0.5))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             TextField("Recording name (optional)…", text: $model.recordingName)
                 .textFieldStyle(.plain)
@@ -280,7 +290,7 @@ struct DockTabView: View {
             // Screenshot button
             screenshotButton
 
-            if settings.liveSubtitlesEnabled {
+            if settings.liveSubtitlesEnabled || settings.liveNotesEnabled {
                 liveBadge
             }
 
@@ -405,9 +415,31 @@ struct DockTabView: View {
                 }
             }
 
-            captionsToggleRow
+            HStack(spacing: 6) {
+                liveToggle("Subtitles", icon: "captions.bubble", isOn: settings.liveSubtitlesEnabled) { model.toggleLiveSubtitles() }
+                liveToggle("Notes", icon: "sparkles", isOn: settings.liveNotesEnabled) {
+                    model.toggleLiveNotes()
+                    showsNotes = true
+                }
+            }
 
-            if settings.liveSubtitlesEnabled {
+            if settings.liveSubtitlesEnabled && settings.liveNotesEnabled {
+                Picker("", selection: $showsNotes) {
+                    Text("Notes").tag(true)
+                    Text("Subtitles").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+            }
+            if settings.assemblyAIKey.isEmpty && (settings.liveSubtitlesEnabled || settings.liveNotesEnabled) {
+                Text("Add your AssemblyAI key in Settings first.")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.orange)
+            } else if settings.liveNotesEnabled && (showsNotes || !settings.liveSubtitlesEnabled) {
+                LiveNotesPanelView(service: model.liveNotes, transcription: liveTranscription)
+                    .frame(maxHeight: .infinity)
+            } else if settings.liveSubtitlesEnabled {
                 SubtitlesPanelView(service: liveTranscription, settings: settings)
                     .frame(maxHeight: .infinity)
             }
@@ -467,18 +499,17 @@ struct DockTabView: View {
 
     // MARK: - Live subtitles toggles
 
-    private var preflightCaptionsRow: some View {
-        Toggle(isOn: Binding(
-            get: { settings.liveSubtitlesEnabled },
-            set: { settings.liveSubtitlesEnabled = $0 }
-        )) {
+    private func preflightRow(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
             HStack(spacing: 6) {
-                Image(systemName: "captions.bubble.fill")
+                Image(systemName: icon)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(settings.liveSubtitlesEnabled ? Color.accentColor : .white.opacity(0.6))
-                Text("Live subtitles")
+                    .foregroundStyle(isOn.wrappedValue ? Color.accentColor : .white.opacity(0.6))
+                    .frame(width: 16)
+                Text(title)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.9))
+                Spacer()
             }
         }
         .toggleStyle(.switch)
@@ -486,41 +517,24 @@ struct DockTabView: View {
         .controlSize(.small)
     }
 
-    private var captionsToggleRow: some View {
-        let on = settings.liveSubtitlesEnabled
-        return Button {
-            let willTurnOn = !on
-            settings.liveSubtitlesEnabled = willTurnOn
-            if willTurnOn && isRecording && !model.settings.assemblyAIKey.isEmpty {
-                liveTranscription.start(apiKey: model.settings.assemblyAIKey)
-            } else if !willTurnOn && isRecording {
-                liveTranscription.stop()
+    private func liveToggle(_ title: String, icon: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(title)
             }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: on ? "captions.bubble.fill" : "captions.bubble")
-                    .font(.system(size: 11, weight: .semibold))
-                Text(on ? "Subtitles ON" : "Enable subtitles")
-                    .font(.system(size: 11, weight: .semibold))
-                Spacer()
-                if let lang = liveTranscription.detectedLanguage {
-                    Text(lang.uppercased())
-                        .font(.system(size: 9, weight: .bold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.white.opacity(0.18)))
-                }
-            }
-            .foregroundStyle(on ? .white : .white.opacity(0.85))
-            .padding(.horizontal, 10)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(isOn ? .white : .white.opacity(0.85))
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(on ? Color.accentColor : Color.white.opacity(0.08))
+                    .fill(isOn ? Color.accentColor : Color.white.opacity(0.08))
             )
         }
         .buttonStyle(.plain)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .help(isOn ? "Turn off live \(title.lowercased())" : "Turn on live \(title.lowercased())")
     }
 
     private func barHeight(index: Int) -> CGFloat {

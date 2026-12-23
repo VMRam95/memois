@@ -1212,6 +1212,30 @@ struct MainWindowView: View {
                 }
             }
 
+            // Live notes
+            card {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Live notes")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                        Text("While you record, writes a summary, decisions, tasks and open questions, updated every minute and saved with the recording.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.6))
+                        Text(String(format: "Sends your microphone and the system audio to AssemblyAI with your key. About $%.2f per hour.",
+                                    LiveTranscriptionService.pricePerHourUSD * 2 + LiveTranscriptionService.speakersPricePerHourUSD + LiveNotesService.typicalPricePerHourUSD))
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Toggle("Live notes", isOn: $settings.liveNotesEnabled)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
+                }
+            }
+
             // Sounds
             card {
                 VStack(alignment: .leading, spacing: 10) {

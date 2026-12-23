@@ -49,6 +49,12 @@ final class AppModel: ObservableObject {
     let settings: SettingsStore
     let transcriptionStats = TranscriptionStatsStore()
     let liveTranscription = LiveTranscriptionService()
+    let liveNotes = LiveNotesService()
+    /// Recordings whose notes are being written right now.
+    @Published private(set) var writingNotes: Set<UUID> = []
+    private var audioStartedAt = Date()
+    /// Last words and final notes of the previous recording, still on their way.
+    private var finishingLive: Task<Void, Never>?
 
     var showMainWindow: (() -> Void)?
     var showFloatingPanel: (() -> Void)?
@@ -106,16 +112,8 @@ final class AppModel: ObservableObject {
                 self?.systemLevel = level
             }
         }
-        audioRecorder.onMicPCM = { [weak self] buffer in
-            Task { @MainActor [weak self] in
-                self?.liveTranscription.ingestMic(buffer)
-            }
-        }
-        audioRecorder.onSystemSampleBuffer = { [weak self] sampleBuffer in
-            Task { @MainActor [weak self] in
-                self?.liveTranscription.ingestSystem(sampleBuffer)
-            }
-        }
+        audioRecorder.onMicPCM = { [live = liveTranscription] in live.ingestMic($0) }
+        audioRecorder.onSystemSampleBuffer = { [live = liveTranscription] in live.ingestSystem($0) }
         audioRecorder.onCaptureProblem = { [weak self] message in
             self?.captureWarning = message
             if let message { Self.postCaptureNotification(message) }
@@ -365,13 +363,100 @@ final class AppModel: ObservableObject {
 
         Task {
             do {
+                audioStartedAt = Date()
                 _ = try await audioRecorder.start(deviceUID: settings.selectedMicrophoneUID)
-                if settings.liveSubtitlesEnabled && !settings.assemblyAIKey.isEmpty {
-                    liveTranscription.start(apiKey: settings.assemblyAIKey)
-                }
+                await finishingLive?.value
+                guard sessionState == .recording else { return }
+                liveTranscription.reset()
+                liveNotes.reset()
+                updateLiveTranscription()
             } catch {
                 fail(with: error.localizedDescription)
             }
+        }
+    }
+
+    // MARK: - Live subtitles and notes
+
+    func toggleLiveSubtitles() {
+        settings.liveSubtitlesEnabled.toggle()
+        updateLiveTranscription()
+    }
+
+    func toggleLiveNotes() {
+        settings.liveNotesEnabled.toggle()
+        updateLiveTranscription()
+    }
+
+    /// Applies the current settings to the recording in progress, if any.
+    private func updateLiveTranscription() {
+        guard sessionState == .recording, !settings.assemblyAIKey.isEmpty else { return }
+        let notes = settings.liveNotesEnabled
+        if !notes && !settings.liveSubtitlesEnabled {
+            liveTranscription.stop()
+        } else if !liveTranscription.isRunning || liveTranscription.hasSpeakers != notes {
+            liveTranscription.start(apiKey: settings.assemblyAIKey, withSpeakers: notes, recordingStartedAt: audioStartedAt)
+        }
+        if notes {
+            liveNotes.start(apiKey: settings.assemblyAIKey, meetingDate: audioStartedAt,
+                            folder: audioRecorder.recordingFolder, live: liveTranscription)
+        } else {
+            liveNotes.stop()
+        }
+    }
+
+    /// Keeps the live text as the recording's transcript, in the same files a batch
+    /// transcription writes, so search, speakers and agents just work.
+    private func attachLiveTranscript(_ utterances: [TranscriptUtterance], names: [String: String], to recordingID: UUID) {
+        guard let index = recordings.firstIndex(where: { $0.id == recordingID }) else { return }
+        let recording = recordings[index]
+        let text = utterances.map { "Speaker \($0.speaker): \($0.text)" }.joined(separator: "\n\n")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            try text.write(to: recording.folderURL.appendingPathComponent("transcript.txt"), atomically: true, encoding: .utf8)
+            try encoder.encode(utterances).write(to: recording.utterancesURL, options: .atomic)
+        } catch {
+            statusMessage = "Could not save the live transcript: \(error.localizedDescription)"
+            return
+        }
+        saveSpeakerNames(names, for: recording)
+        recordings[index].transcriptionStatus = .completed
+        recordings[index].transcriptionModel = LiveTranscriptionService.modelID
+        recordings[index].transcriptionFileName = "transcript.txt"
+        recordings[index].speakerCount = Set(utterances.map(\.speaker)).count
+        transcriptCache[recordingID] = text
+        recordingStore.save(recordings)
+    }
+
+    /// Writes the notes of a recording that already has a transcript.
+    func writeNotes(for recordingID: UUID) {
+        guard let recording = recordings.first(where: { $0.id == recordingID }) else { return }
+        guard let data = try? Data(contentsOf: recording.utterancesURL),
+              let utterances = try? JSONDecoder().decode([TranscriptUtterance].self, from: data), !utterances.isEmpty else {
+            statusMessage = "Notes need a transcript with speakers"
+            return
+        }
+        Task { await writeNotes(utterances, names: loadSpeakerNames(for: recording), previous: nil, for: recording) }
+    }
+
+    private func writeNotes(_ utterances: [TranscriptUtterance], names: [String: String], previous: MeetingNotes?, for recording: Recording) async {
+        guard !settings.assemblyAIKey.isEmpty else {
+            statusMessage = "Add your AssemblyAI API key first"
+            return
+        }
+        guard writingNotes.insert(recording.id).inserted else { return }
+        defer { writingNotes.remove(recording.id) }
+        statusMessage = "Writing notes..."
+        do {
+            let result = try await MeetingNotesClient().notes(
+                for: utterances, names: names, meetingDate: recording.createdAt,
+                previous: previous, isFinal: true, apiKey: settings.assemblyAIKey
+            )
+            try result.notes.save(in: recording.folderURL)
+            statusMessage = "Notes ready"
+        } catch {
+            statusMessage = "Notes failed: \(error.localizedDescription)"
         }
     }
 
@@ -403,9 +488,11 @@ final class AppModel: ObservableObject {
             soundPlayer.play(.recordingStopped, soundName: settings.stopRecordingSound)
         }
 
-        liveTranscription.stop()
+        liveNotes.stop()
+        let live = liveTranscription
+        let lastWords = Task { await live.finish() }
 
-        Task {
+        finishingLive = Task {
             guard let url = await audioRecorder.stop() else {
                 statusMessage = "Recording failed"
                 isSavingRecording = false
@@ -432,6 +519,18 @@ final class AppModel: ObservableObject {
             micLevel = 0
             systemLevel = 0
             hideFloatingPanel?()
+
+            await lastWords.value
+            let utterances = live.utterances, names = live.speakerNames
+            guard live.hasSpeakers, !utterances.isEmpty else { return }
+            if live.hasGaps {
+                // The notes written so far stay, but the text is not the whole meeting.
+                statusMessage = "Live transcript incomplete: press Transcribe for the full text"
+            } else {
+                attachLiveTranscript(utterances, names: names, to: recording.id)
+                let previous = MeetingNotes.load(from: recording.folderURL)
+                Task { await writeNotes(utterances, names: names, previous: previous, for: recording) }
+            }
         }
     }
 
@@ -461,6 +560,10 @@ final class AppModel: ObservableObject {
 
                 // Submit transcription
                 guard let index = recordings.firstIndex(where: { $0.id == recordingID }) else { return }
+                if recordings[index].transcriptionModel == LiveTranscriptionService.modelID {
+                    // The live names belong to other speaker letters.
+                    saveSpeakerNames([:], for: recording)
+                }
                 recordings[index].transcriptionStatus = .processing
                 recordings[index].transcriptionModel = settings.transcriptionModel
                 activeTranscription = .processing
@@ -516,6 +619,10 @@ final class AppModel: ObservableObject {
                 activeTranscription = .completed
                 recordingStore.save(recordings)
                 statusMessage = "Transcription complete"
+                if MeetingNotes.load(from: recording.folderURL) != nil {
+                    // They came from the live text: write them again from the full one.
+                    writeNotes(for: recordingID)
+                }
 
                 // Track usage stats
                 transcriptionStats.recordTranscription(
